@@ -37,7 +37,7 @@ scan is worth seeing even when it is fast today. `min_examined_row_limit` is 100
 mysqld-exporter's own `information_schema.innodb_metrics` query reads 314 rows without an index on
 every scrape and used to fill the slow log (~210 entries an hour, `MySQLSlowQueryLogged` always
 firing). The list query in this drill examines ~300k rows, far above the limit. The slow-log queries
-also drop `User@Host: exporter` lines, as a second guard.
+also drop `User@Host: exporter` lines, as a second guard, and MySQL's own throttle summary (`throttle:`).
 
 **The full loop**: alert -> dashboard -> exemplar -> trace -> slow log -> `EXPLAIN` -> fix. Confirm
 with `drills/db/mysql-shell.sh -e "EXPLAIN SELECT id FROM expenses WHERE user_id = <id> ORDER BY expense_date DESC, id DESC LIMIT 25"`

@@ -91,16 +91,17 @@ data:
         rules:
           # One entry per statement slower than long_query_time (0.5 s, mysql-config) or not using
           # an index (throttled to 10/min). "Query_time" appears once per entry. Second guard next to
-          # min_examined_row_limit (mysql-config): never count mysqld-exporter's own queries.
+          # min_examined_row_limit (mysql-config): never count mysqld-exporter's own queries, nor
+          # MySQL's once-a-minute throttle summary ("throttle: N 'index not used' warning(s) suppressed").
           - alert: MySQLSlowQueryLogged
             expr: |
-              sum(count_over_time({namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter" [5m])) > 5
+              sum(count_over_time({namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter" !~ "throttle:" [5m])) > 5
             for: 0m
             labels: { severity: warning, team: expense, namespace: expense }
             annotations:
               summary: "MySQL logged {{ $value }} slow queries in 5 minutes"
               description: "Each slow-log entry has Query_time, Rows_examined and the SQL with the request's traceparent comment. Slowest first: Expense / MySQL -> Logs -> Top slow queries. Then EXPLAIN the statement in drills/db/mysql-shell.sh."
-              logql: '{namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter" | regexp "Query_time: (?P<query_time>[0-9.]+)\\s+Lock_time: (?P<lock_time>[0-9.]+)\\s+Rows_sent: (?P<rows_sent>\\d+)\\s+Rows_examined: (?P<rows_examined>\\d+)"'
+              logql: '{namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter" !~ "throttle:" | regexp "Query_time: (?P<query_time>[0-9.]+)\\s+Lock_time: (?P<lock_time>[0-9.]+)\\s+Rows_sent: (?P<rows_sent>\\d+)\\s+Rows_examined: (?P<rows_examined>\\d+)"'
 
           # Failed logins, with user and host: "Access denied for user 'x'@'10.0.1.23'".
           # Notes are logged because of log_error_verbosity = 3 (mysql-config).

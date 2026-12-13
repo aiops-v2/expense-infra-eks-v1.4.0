@@ -472,7 +472,7 @@ spec:
             summary: "{{ $value | humanize }} slow MySQL queries per second (> 0.5 s)"
             description: "Which queries: the slow log (logql below; each entry has Query_time, Rows_examined and the request's traceparent -> TraceID (SQL) link). Then EXPLAIN the statement."
             dashboard: /d/expense-mysql
-            logql: '{namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter"'
+            logql: '{namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter" !~ "throttle:"'
 
         # Uptime < 5 minutes = MySQL (re)started. Also fires once after the first deploy.
         # Mutes the backend's follow-on alerts (inhibitRules in alertmanagerconfig.yaml.tftpl).

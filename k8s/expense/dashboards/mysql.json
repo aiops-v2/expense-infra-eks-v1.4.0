@@ -1017,7 +1017,7 @@
             "uid": "loki"
           },
           "refId": "A",
-          "expr": "{namespace=\"expense\", container=\"slow-log\"} !~ \"User@Host: exporter\"",
+          "expr": "{namespace=\"expense\", container=\"slow-log\"} !~ \"User@Host: exporter\" !~ \"throttle:\"",
           "queryType": "range"
         }
       ],
@@ -1052,7 +1052,7 @@
             "uid": "loki"
           },
           "refId": "A",
-          "expr": "{namespace=\"expense\", container=\"slow-log\"} |= \"Query_time\" !~ \"User@Host: exporter\" | regexp \"Query_time: (?P<query_time>[0-9.]+)\\\\s+Lock_time: (?P<lock_time>[0-9.]+)\\\\s+Rows_sent: (?P<rows_sent>\\\\d+)\\\\s+Rows_examined: (?P<rows_examined>\\\\d+)\" | regexp \"traceparent='00-(?P<trace_id>[0-9a-f]{32})-\" | keep query_time, lock_time, rows_sent, rows_examined, trace_id",
+          "expr": "{namespace=\"expense\", container=\"slow-log\"} |= \"Query_time\" !~ \"User@Host: exporter\" !~ \"throttle:\" | regexp \"Query_time: (?P<query_time>[0-9.]+)\\\\s+Lock_time: (?P<lock_time>[0-9.]+)\\\\s+Rows_sent: (?P<rows_sent>\\\\d+)\\\\s+Rows_examined: (?P<rows_examined>\\\\d+)\" | regexp \"traceparent='00-(?P<trace_id>[0-9a-f]{32})-\" | keep query_time, lock_time, rows_sent, rows_examined, trace_id",
           "queryType": "range",
           "maxLines": 200
         }
