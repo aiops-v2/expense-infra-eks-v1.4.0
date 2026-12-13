@@ -19,7 +19,8 @@
 #   scripts/check.sh --live   the six route tests and the inhibition test against the config Alertmanager
 #                             really runs (Secret alertmanager-kps-alertmanager-generated), the Loki
 #                             ruler has loaded the expense log rules (one fetch, port-forward to
-#                             svc/loki), and the backend's debug routes
+#                             svc/loki), Tempo has no expense-frontend traces for /api/health/ in the
+#                             last 5 min (port-forward to svc/tempo), and the backend's debug routes
 #                             are a 404 from nginx through the ALB in any letter case; needs kubectl
 #                             access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
 #
@@ -167,6 +168,37 @@ port_forward() {
   return 1
 }
 
+# tempo_health_traces <tempo url>: 0 traces of expense-frontend for /api/health* in the last 5 min.
+tempo_health_traces() {
+  local t="$1" now id keys key k n
+  now=$(date +%s)
+  id=$(curl -s --max-time 10 -G "$t/api/search" \
+    --data-urlencode 'q={ resource.service.name = "expense-frontend" && kind = server }' \
+    --data-urlencode limit=1 --data-urlencode "start=$((now - 3600))" --data-urlencode "end=$now" |
+    jq -r '.traces[0].traceID // empty')
+  [ -n "$id" ] || { echo "no expense-frontend trace in the last hour: send traffic first (k6 run -e DOMAIN=\$DOMAIN load/journey.js)"; return 1; }
+  # Every attribute key of the expense-frontend spans whose value is an /api/ path (Tempo returns
+  # OTLP JSON: .batches, or .trace.resourceSpans from /api/v2).
+  keys=$(curl -s --max-time 10 "$t/api/traces/$id" | jq -r '
+    [(.batches // .trace.resourceSpans // .resourceSpans // [])[]
+      | select(any(.resource.attributes[]?; .key == "service.name" and .value.stringValue == "expense-frontend"))
+      | (.scopeSpans // .instrumentationLibrarySpans // [])[].spans[].attributes[]?
+      | select((.value.stringValue // "") | test("^(https?://[^/]+)?/api/")) | .key] | unique | .[]')
+  key=""
+  for k in http.target url.path http.route; do
+    grep -qx "$k" <<<"$keys" && { key="$k"; break; }
+  done
+  [ -n "$key" ] || key=$(head -n1 <<<"$keys")
+  [ -n "$key" ] || { echo "trace $id: no attribute with an /api/ path on the expense-frontend span"; return 1; }
+  echo "path attribute on the nginx span (from trace $id): span.$key"
+  n=$(curl -s --max-time 10 -G "$t/api/search" \
+    --data-urlencode "q={ resource.service.name = \"expense-frontend\" && span.$key =~ \".*/api/health.*\" }" \
+    --data-urlencode limit=100 --data-urlencode "start=$((now - 300))" --data-urlencode "end=$now" |
+    jq 'if type == "object" and has("metrics") then (.traces // [] | length) else empty end')
+  echo "expense-frontend traces with span.$key ~ /api/health in the last 5 min: ${n:-no answer}"
+  [ "$n" = 0 ]
+}
+
 # ================================================================== --live
 if [ "$MODE" = --live ]; then
   section "routes: the generated config in the cluster"
@@ -197,6 +229,17 @@ if [ "$MODE" = --live ]; then
     jq -e '[.data.groups[] | select(.name == "expense_logs") | .rules[].name] | sort == ["BackendCannotReachMySQL", "BackendErrorLogsHigh", "FrontendServing5xx"]' "$RULES"
   check "live: Loki ruler lists group expense_mysql_logs (MySQLAccessDeniedLogged, MySQLDeadlockLogged, MySQLSlowQueryLogged)" \
     jq -e '[.data.groups[] | select(.name == "expense_mysql_logs") | .rules[].name] | sort == ["MySQLAccessDeniedLogged", "MySQLDeadlockLogged", "MySQLSlowQueryLogged"]' "$RULES"
+
+  section "traces: the health probes make no frontend traces"
+  # nginx: location /api/health/ has otel_trace off (frontend.yaml), so the blackbox probe app_ready
+  # (through the ALB) makes no trace. The path attribute is the one nginx's otel module really sets:
+  # read from a recent expense-frontend trace (the first attribute whose value is an /api/ path,
+  # http.target / url.path / http.route preferred), not assumed.
+  if port_forward tempo 13200 3200; then
+    check "live: no expense-frontend traces for /api/health/ in the last 5 min (TraceQL on Tempo)" tempo_health_traces http://127.0.0.1:13200
+  else
+    fail "live: port-forward to svc/tempo (monitoring) on 127.0.0.1:13200"
+  fi
 
   section "app: /api/debug/ is blocked at nginx, through the ALB, in any letter case"
   # nginx's own 404 is an HTML page; a 404 from the backend would be JSON. Each must be nginx's.
@@ -417,6 +460,14 @@ nginx_test() {
   fi
 }
 check "logs: nginx -t of the frontend's default.conf (image's nginx + otel module)" nginx_test
+# The blackbox probe app_ready hits /api/health/ready through the ALB every scrape: that location
+# must not trace (an nginx SERVER span + span metrics per probe), but must proxy like /api/.
+check "logs: nginx location /api/health/ has otel_trace off, proxies to backend_api with X-Request-ID" bash -c '
+  yq "select(.kind == \"ConfigMap\" and .metadata.name == \"frontend-nginx\") | .data[\"default.conf\"]" k8s/expense/app/frontend.yaml |
+    awk "/location \/api\/health\/ \{/ { f = 1 } f { print } f && /^ *\}/ { exit }" >"$1"
+  cat "$1"
+  grep -qE "^ *otel_trace off;" "$1" && grep -qE "^ *proxy_pass http://backend_api;" "$1" &&
+    grep -qE "^ *proxy_set_header X-Request-ID \\\$request_id;" "$1" && ! grep -q otel_trace_context "$1"' _ "$WORK/health-location.conf"
 
 # ---- 6. dashboards ------------------------------------------------------------------
 # Every query of every dashboard, Grafana variables replaced ($__rate_interval -> 5m,

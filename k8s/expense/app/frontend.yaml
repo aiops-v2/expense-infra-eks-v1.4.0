@@ -140,6 +140,23 @@ data:
         add_header X-Request-ID $request_id always;              # -> Loki {namespace="expense"} |= "<id>"
         add_header X-Amzn-Trace-Id $http_x_amzn_trace_id always; # -> scripts/alb-request.sh "<Root=1-...>"
       }
+      # Health routes: proxied like /api/, but NOT traced. The blackbox probe app_ready calls
+      # /api/health/ready through the ALB every 30 s (its scrapeInterval); under /api/ that was an
+      # nginx SERVER span (and a span-metrics sample) per probe: noise in Tempo, span metrics and
+      # Search. The longer prefix wins over "location /api/"; the debug regex above doesn't match
+      # it. No otel_trace_context here, so nginx sends no traceparent (and the backend never traces
+      # /api/health* anyway: ignoreIncomingRequestHook in its src/otel.js).
+      # Logging is unchanged: $loggable already drops kube-probe and ALB health checks.
+      location /api/health/ {
+        otel_trace off;          # blackbox probe every 30 s: no trace, no span metrics
+        proxy_pass http://backend_api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Request-ID $request_id;               # the backend logs the same request_id
+        add_header X-Request-ID $request_id always;
+        add_header X-Amzn-Trace-Id $http_x_amzn_trace_id always;
+      }
       location / {
         try_files $uri /index.html;
       }
