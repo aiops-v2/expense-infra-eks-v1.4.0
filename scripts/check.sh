@@ -1,0 +1,439 @@
+#!/usr/bin/env bash
+# Static checks of the monitoring config. Run on the workstation (Linux), from anywhere in the repo.
+#
+#   scripts/check.sh          no cluster needed (internet only, to fetch the charts):
+#                               1. rules       promtool check rules + promtool test rules (the six PrometheusRules)
+#                               2. kps         helm template with the rendered values (sample domain/e-mails)
+#                               3. alertmanager amtool check-config on the root config from that render
+#                               4. routes      the six README route tests, against the root config with the
+#                                              expense AlertmanagerConfig merged in the way the Operator does;
+#                                              inhibition: a throw-away local Alertmanager on that config gets
+#                                              test alerts and must report the right ones as inhibited
+#                               5. logs        Loki + Alloy helm template, alloy fmt/validate of config.alloy,
+#                                              LogQL rules (lokitool lint/check, team + namespace labels),
+#                                              nginx -t of the frontend's default.conf with the image's nginx
+#                                              (eks-1.1.0: nginx + ngx_otel_module)
+#                               6. dashboards  every query parses: PromQL with promtool, LogQL with lokitool
+#                               7. traces      Tempo helm template with the rendered values (S3, Pod Identity,
+#                                              retention, metrics-generator -> Prometheus)
+#   scripts/check.sh --live   the six route tests and the inhibition test against the config Alertmanager
+#                             really runs (Secret alertmanager-kps-alertmanager-generated), the Loki
+#                             ruler has loaded the expense log rules, and the backend's debug routes
+#                             are a 404 from nginx through the ALB in any letter case; needs kubectl
+#                             access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
+#
+# Needs promtool, amtool, lokitool, alloy, yq, jq, helm, curl (the workstation userdata installs them);
+# kubectl for --live. The inhibition test runs the alertmanager binary that comes with amtool
+# (/opt/alertmanager/alertmanager on the workstation) on 127.0.0.1:19093 for a few seconds.
+# nginx -t runs the frontend image with docker or podman if there is one
+# (laptop), otherwise as a short-lived pod in namespace default (workstation: needs the cluster).
+# Exit code 0 only if every check passed; every failed check is listed at the end.
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 2   # repo root
+
+MODE="${1:-offline}"
+case "$MODE" in
+  offline | --live) ;;
+  *) echo "usage: scripts/check.sh [--live]" >&2; exit 2 ;;
+esac
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+FAILED=()
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; FAILED+=("$1"); }
+# check <name> <command...>: runs it, shows its output only if it fails.
+check() {
+  local name="$1" out
+  shift
+  if out="$("$@" 2>&1)"; then pass "$name"; else printf '%s\n' "$out" | sed 's/^/      /'; fail "$name"; fi
+}
+section() { printf '\n==> %s\n' "$*"; }
+
+need="amtool yq jq curl"
+[ "$MODE" = offline ] && need="$need promtool helm lokitool alloy"
+[ "$MODE" = --live ] && need="$need kubectl"
+for t in $need; do
+  command -v "$t" >/dev/null || { echo "missing tool: $t (installed by the workstation userdata)" >&2; exit 2; }
+done
+
+# ---- The six route tests (README, "Verify the routing"). expected|labels --------
+# "null" in a result means: stop, send nothing more. expense-slack,null = expense only.
+ROUTE_TESTS='expense/expense-alerting/expense-slack,null|alertname=PodCrashLooping namespace=expense team=expense severity=warning
+expense/expense-alerting/expense-critical,null|alertname=BackendDown namespace=expense team=expense severity=critical
+platform|alertname=PodCrashLooping namespace=sandbox-a severity=warning
+platform-incident|alertname=ClusterWideImpact team=platform severity=critical
+platform-incident|alertname=NodeNotReady team=platform severity=critical node=x
+expense/expense-alerting/expense-slack,platform|alertname=KubePersistentVolumeFillingUp team=platform namespace=expense severity=warning'
+
+# route_tests <alertmanager config file> <label for the output>
+route_tests() {
+  local cfg="$1" tag="$2" expected labels got
+  while IFS='|' read -r expected labels; do
+    # shellcheck disable=SC2086 # labels are separate arguments on purpose
+    got="$(amtool config routes test --config.file="$cfg" $labels 2>&1 | tr -d '\r')"
+    if [ "$got" = "$expected" ]; then
+      pass "$tag: $labels -> $got"
+    else
+      echo "      expected: $expected"
+      echo "      got:      $got"
+      fail "$tag: $labels"
+    fi
+  done <<<"$ROUTE_TESTS"
+}
+
+# ---- Inhibition (alertmanagerconfig.yaml.tftpl, inhibitRules) ------------------------
+# One scenario: two causes fire (MySQLDown, MySQLConnectionsRefused) with their effects, plus alerts
+# that must NOT be muted (another namespace, an unrelated alert). expected|labels; expected = inhibited
+# or active. A local Alertmanager evaluates the real config: nothing is sent (no receiver is reached
+# within the few seconds it runs; group_wait is 30s).
+INHIBIT_TESTS='active|alertname=MySQLDown namespace=expense team=expense severity=critical
+active|alertname=MySQLConnectionsRefused namespace=expense team=expense severity=critical
+inhibited|alertname=BackendDBErrors namespace=expense team=expense severity=warning code=ER_CON_COUNT_ERROR
+inhibited|alertname=BackendCannotReachMySQL namespace=expense team=expense severity=critical
+inhibited|alertname=PodNotReady namespace=expense team=expense severity=warning pod=backend-1
+inhibited|alertname=MySQLConnectionsNearLimit namespace=expense team=expense severity=warning
+active|alertname=PodNotReady namespace=sandbox-a severity=warning pod=web-1
+active|alertname=MySQLSlowQueriesHigh namespace=expense team=expense severity=warning'
+
+# inhibit_tests <alertmanager config file> <label for the output>
+inhibit_tests() {
+  local cfg="$1" tag="$2" am pid json expected labels got i
+  am="$(command -v alertmanager || echo /opt/alertmanager/alertmanager)"
+  if [ ! -x "$am" ]; then fail "$tag: alertmanager binary not found (comes with amtool: /opt/alertmanager)"; return; fi
+  mkdir -p "$WORK/am-data-$tag"
+  "$am" --config.file="$cfg" --storage.path="$WORK/am-data-$tag" --web.listen-address=127.0.0.1:19093 \
+    --cluster.listen-address= >"$WORK/am-$tag.log" 2>&1 &
+  pid=$!
+  for i in $(seq 1 20); do curl -fs http://127.0.0.1:19093/-/ready >/dev/null 2>&1 && break; sleep 0.5; done
+  # all test alerts in one POST (labels "a=b c=d" -> JSON objects)
+  json="$(while IFS='|' read -r expected labels; do
+      printf '%s\n' "$labels" | tr ' ' '\n' | jq -R 'split("=") | {(.[0]): .[1]}' | jq -s '{labels: add}'
+    done <<<"$INHIBIT_TESTS" | jq -s .)"
+  if ! curl -fs -XPOST -H 'Content-Type: application/json' -d "$json" http://127.0.0.1:19093/api/v2/alerts >/dev/null; then
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    sed 's/^/      /' "$WORK/am-$tag.log" | tail -n 5
+    fail "$tag: local Alertmanager did not accept the test alerts"
+    return
+  fi
+  sleep 2
+  curl -fs http://127.0.0.1:19093/api/v2/alerts >"$WORK/am-alerts-$tag.json"
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  while IFS='|' read -r expected labels; do
+    export LABELS_JSON="$(printf '%s\n' "$labels" | tr ' ' '\n' | jq -R 'split("=") | {(.[0]): .[1]}' | jq -s -c add)"
+    got="$(jq -r '(env.LABELS_JSON | fromjson) as $l | .[] | select(.labels == $l) | if (.status.inhibitedBy | length) > 0 then "inhibited" else "active" end' "$WORK/am-alerts-$tag.json")"
+    if [ "$got" = "$expected" ]; then
+      pass "$tag: $labels -> $got"
+    else
+      echo "      expected: $expected"
+      echo "      got:      ${got:-<alert not found>}"
+      fail "$tag: $labels"
+    fi
+  done <<<"$INHIBIT_TESTS"
+}
+
+summary() {
+  echo
+  if [ "${#FAILED[@]}" -eq 0 ]; then
+    echo "ALL CHECKS PASSED"
+    exit 0
+  fi
+  echo "FAILED CHECKS (${#FAILED[@]}):"
+  printf '  - %s\n' "${FAILED[@]}"
+  exit 1
+}
+
+# ================================================================== --live
+if [ "$MODE" = --live ]; then
+  section "routes: the generated config in the cluster"
+  if kubectl -n monitoring get secret alertmanager-kps-alertmanager-generated \
+    -o jsonpath='{.data.alertmanager\.yaml\.gz}' | base64 -d | gunzip >"$WORK/am-live.yaml" 2>/dev/null &&
+    [ -s "$WORK/am-live.yaml" ]; then
+    pass "read Secret alertmanager-kps-alertmanager-generated"
+    echo "      route order (top level): $(yq -o=json -I=0 '[.route.routes[] | .receiver + (select(.continue == true) | " (continue)" // "")]' "$WORK/am-live.yaml")"
+    route_tests "$WORK/am-live.yaml" "live route"
+    inhibit_tests "$WORK/am-live.yaml" "live inhibit"
+  else
+    fail "read Secret alertmanager-kps-alertmanager-generated (kubectl access? kps installed?)"
+  fi
+
+  section "logs: the Loki ruler (tenant fake) has the expense rules"
+  check "live: Loki ruler lists group expense_logs (BackendErrorLogsHigh, BackendCannotReachMySQL, FrontendServing5xx)" bash -c '
+    kubectl get --raw "/api/v1/namespaces/monitoring/services/loki:3100/proxy/prometheus/api/v1/rules" |
+      jq -e "[.data.groups[] | select(.name == \"expense_logs\") | .rules[].name] | sort == [\"BackendCannotReachMySQL\", \"BackendErrorLogsHigh\", \"FrontendServing5xx\"]"'
+  check "live: Loki ruler lists group expense_mysql_logs (MySQLAccessDeniedLogged, MySQLDeadlockLogged, MySQLSlowQueryLogged)" bash -c '
+    kubectl get --raw "/api/v1/namespaces/monitoring/services/loki:3100/proxy/prometheus/api/v1/rules" |
+      jq -e "[.data.groups[] | select(.name == \"expense_mysql_logs\") | .rules[].name] | sort == [\"MySQLAccessDeniedLogged\", \"MySQLDeadlockLogged\", \"MySQLSlowQueryLogged\"]"'
+
+  section "app: /api/debug/ is blocked at nginx, through the ALB, in any letter case"
+  # nginx's own 404 is an HTML page; a 404 from the backend would be JSON. Each must be nginx's.
+  # Express matches routes in any letter case, so a case-sensitive nginx block would let
+  # /api/Debug/... through (frontend.yaml: location ~* ^/api/debug(/|$)).
+  if [ -z "${DOMAIN:-}" ]; then
+    fail "live: DOMAIN is not set (source /etc/profile.d/expense.sh, or export DOMAIN=<domain_name>)"
+  else
+    for p in /api/debug/x /api/Debug/x /API/DEBUG/X /api/debug/error /api/Debug/error /api/debug; do
+      check "live: https://expense.$DOMAIN$p -> 404 from nginx" bash -c '
+        out=$(curl -s -o /dev/null -w "%{http_code} %{content_type}" --max-time 15 "https://expense.$1$2")
+        echo "got: $out"
+        case "$out" in "404 text/html"*) exit 0 ;; *) exit 1 ;; esac' _ "$DOMAIN" "$p"
+    done
+    # Control: a normal API route goes through (401 from the backend: no session), so the 404s
+    # above are nginx's block and not a broken path.
+    check "live: https://expense.$DOMAIN/api/expenses/export -> 401 from the backend (route reachable)" bash -c '
+      out=$(curl -s -o /dev/null -w "%{http_code} %{content_type}" --max-time 15 "https://expense.$1/api/expenses/export")
+      echo "got: $out"
+      case "$out" in "401 application/json"*) exit 0 ;; *) exit 1 ;; esac' _ "$DOMAIN"
+  fi
+  summary
+fi
+
+# ================================================================== offline
+# Sample values for the .tftpl files (Terraform fills in the real ones from terraform.tfvars).
+SAMPLE_DOMAIN="example.com"
+SAMPLE_FROM="lab.sender@gmail.com"
+SAMPLE_PLATFORM="platform-team@example.com"
+SAMPLE_EXPENSE="expense-team@example.com"
+SAMPLE_BUCKET="expense-loki-123456789012-us-east-1"
+SAMPLE_REGION="us-east-1"
+SAMPLE_RETENTION="168"
+
+# render <file.tftpl> <out>: what templatefile() does for our variables. Fails on any other
+# ${...}; afterwards undoes Terraform's escapes ($${ -> ${, %%{ -> %{).
+render() {
+  sed -e "s/\${domain}/$SAMPLE_DOMAIN/g" \
+    -e "s/\${alert_email_from}/$SAMPLE_FROM/g" \
+    -e "s/\${alert_email_platform}/$SAMPLE_PLATFORM/g" \
+    -e "s/\${alert_email_expense}/$SAMPLE_EXPENSE/g" \
+    -e "s/\${bucket}/$SAMPLE_BUCKET/g" \
+    -e "s/\${region}/$SAMPLE_REGION/g" \
+    -e "s/\${retention}/$SAMPLE_RETENTION/g" "$1" >"$2.tmp" || return 1
+  if grep -n '\(^\|[^$]\)\${' "$2.tmp"; then
+    echo "$1: unknown template variable (above)"
+    return 1
+  fi
+  sed -e 's/\$\${/${/g' -e 's/%%{/%{/g' "$2.tmp" >"$2" && rm -f "$2.tmp"
+}
+
+# ---- 1. rules -------------------------------------------------------------------
+section "1. rules (promtool)"
+mkdir -p monitoring/tests/rendered   # git-ignored; the *-test.yml files read it
+check "rules: extract .spec of the six PrometheusRules" bash -c '
+  yq ".spec" k8s/expense/monitoring/rules/expense-rules.yaml >monitoring/tests/rendered/expense-rules.yaml &&
+  yq ".spec" k8s/expense/monitoring/latency-rules.yaml >monitoring/tests/rendered/latency-rules.yaml &&
+  yq ".spec" k8s/platform/rules/pod-health.yaml >monitoring/tests/rendered/pod-health.yaml &&
+  yq ".spec" k8s/platform/rules/logging-pipeline.yaml >monitoring/tests/rendered/logging-pipeline.yaml &&
+  yq ".spec" k8s/platform/rules/tracing-pipeline.yaml >monitoring/tests/rendered/tracing-pipeline.yaml &&
+  yq ".spec" k8s/platform/rules/latency-ownership.yaml >monitoring/tests/rendered/latency-ownership.yaml'
+check "rules: promtool check rules" promtool check rules \
+  monitoring/tests/rendered/expense-rules.yaml monitoring/tests/rendered/latency-rules.yaml \
+  monitoring/tests/rendered/pod-health.yaml monitoring/tests/rendered/logging-pipeline.yaml \
+  monitoring/tests/rendered/tracing-pipeline.yaml monitoring/tests/rendered/latency-ownership.yaml
+check "rules: promtool test rules (expense-rules, expense-mysql, pod-health, logging-pipeline, tracing-pipeline, latency-ownership)" bash -c \
+  'cd monitoring/tests && promtool test rules expense-rules-test.yml expense-mysql-test.yml pod-health-test.yml logging-pipeline-test.yml tracing-pipeline-test.yml latency-ownership-test.yml'
+check "rules: every alert has a team label (platform rules: namespace monitoring on the tracing/latency ones)" bash -c "
+  bad=\"\$(yq ea '[.groups[].rules[] | select(has(\"alert\")) | select(.labels.team == null and (.expr | test(\"namespace:team:info\") | not)) | .alert] | join(\" \")' monitoring/tests/rendered/*.yaml)\" &&
+  [ -z \"\$bad\" ] || { echo \"no team: \$bad\"; exit 1; }"
+
+# ---- 2. kps: render + helm template ----------------------------------------------
+section "2. kube-prometheus-stack (helm template)"
+# tf_default <variable>: the default of a variable in terraform/variables.tf
+tf_default() { awk -v v="variable \"$1\"" 'index($0, v) == 1 { f = 1 } f && $1 == "default" { gsub(/"/, "", $3); print $3; exit }' terraform/variables.tf; }
+KPS_VERSION="$(tf_default kps_chart_version)"
+check "kps: render kps-values.yaml.tftpl (sample values)" render k8s/platform/kps-values.yaml.tftpl "$WORK/kps-values.yaml"
+check "kps: helm template kube-prometheus-stack ${KPS_VERSION:-?} (version from terraform/variables.tf)" bash -c "
+  [ -n '$KPS_VERSION' ] &&
+  helm template kps kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts \
+    --version '$KPS_VERSION' -n monitoring -f '$WORK/kps-values.yaml' >'$WORK/kps.yaml'"
+
+# expect <name> <yq expression over ALL documents of the rendered chart> <expected output>
+expect() {
+  local got
+  got="$(yq ea "$2" "$WORK/kps.yaml" 2>&1 | tr -d '\r' | grep -v '^---$')"
+  if [ "$got" = "$3" ]; then pass "$1"; else echo "      expected: $3"; echo "      got:      $got"; fail "$1"; fi
+}
+if [ -s "$WORK/kps.yaml" ]; then
+  expect "kps: Prometheus enforcedNamespaceLabel = namespace" 'select(.kind == "Prometheus") | .spec.enforcedNamespaceLabel' "namespace"
+  expect "kps: Alertmanager selects AlertmanagerConfigs labelled release=kps" 'select(.kind == "Alertmanager") | .spec.alertmanagerConfigSelector.matchLabels.release' "kps"
+  expect "kps: Alertmanager matcher strategy OnNamespace" 'select(.kind == "Alertmanager") | .spec.alertmanagerConfigMatcherStrategy.type' "OnNamespace"
+  expect "kps: no kubernetes-apps default rules" '[select(.kind == "PrometheusRule" and .metadata.name == "kps-kubernetes-apps")] | length' "0"
+  expect "kps: KSM exports the namespace label team" 'select(.kind == "Deployment" and .metadata.name == "kps-kube-state-metrics") | .spec.template.spec.containers[0].args[] | select(test("labels-allowlist"))' "--metric-labels-allowlist=namespaces=[team]"
+  expect "kps: Grafana datasource Loki (uid loki, http://loki.monitoring.svc:3100)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "loki") | .type + " " + .url' "loki http://loki.monitoring.svc:3100"
+  expect "kps: Loki derived fields TraceID + TraceID (SQL) -> tempo" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "loki") | [.jsonData.derivedFields[] | .name + ">" + .datasourceUid] | join(",")' "TraceID>tempo,TraceID (SQL)>tempo"
+  expect "kps: Grafana datasource Tempo (uid tempo, http://tempo.monitoring.svc:3200)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "tempo") | .type + " " + .url' "tempo http://tempo.monitoring.svc:3200"
+  expect "kps: Grafana datasource CloudWatch (uid cloudwatch, Pod Identity = authType default)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "cloudwatch") | .type + " " + .jsonData.authType + " " + .jsonData.defaultRegion' "cloudwatch default $SAMPLE_REGION"
+  expect "kps: Prometheus exemplar links -> tempo (trace_id)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "prometheus") | .jsonData.exemplarTraceIdDestinations[0] | .datasourceUid + " " + .name' "tempo trace_id"
+  expect "kps: Prometheus exemplar storage + remote-write receiver (metrics-generator)" 'select(.kind == "Prometheus") | [(.spec.enableFeatures | join(",")), (.spec.exemplars.maxSize | tostring), (.spec.enableRemoteWriteReceiver | tostring)] | join(" ")' "exemplar-storage 100000 true"
+  expect "kps: Grafana service account grafana (Pod Identity association, cloudwatch.tf)" 'select(.kind == "Deployment" and .metadata.name == "grafana") | .spec.template.spec.serviceAccountName' "grafana"
+fi
+
+# ---- 3. alertmanager root config ---------------------------------------------------
+section "3. Alertmanager root config (amtool)"
+check "alertmanager: extract the root config from Secret alertmanager-kps-alertmanager" bash -c "
+  yq 'select(.kind == \"Secret\" and .metadata.name == \"alertmanager-kps-alertmanager\") | .data[\"alertmanager.yaml\"]' '$WORK/kps.yaml' |
+    tr -d '\r' | grep -v '^---\$' | base64 -d >'$WORK/am-root.yaml' && [ -s '$WORK/am-root.yaml' ]"
+check "alertmanager: amtool check-config (root config)" amtool check-config "$WORK/am-root.yaml"
+
+# ---- 4. routes: emulated Operator merge ------------------------------------------
+# The Operator puts each AlertmanagerConfig's route IN FRONT of the root routes, with a
+# namespace="<its namespace>" matcher (OnNamespace) and continue: true; receivers are
+# renamed <namespace>/<name>/<receiver>. Built here from the rendered expense file, so the
+# emulation follows that file. The real result: scripts/check.sh --live.
+section "4. routes (root config + expense AlertmanagerConfig, merged like the Operator)"
+check "routes: render alertmanagerconfig.yaml.tftpl (sample values)" \
+  render k8s/expense/monitoring/alertmanagerconfig.yaml.tftpl "$WORK/amc.yaml"
+check "routes: build the emulated generated config" bash -c "
+  export AMC_PREFIX=\"\$(yq '.metadata.namespace + \"/\" + .metadata.name + \"/\"' '$WORK/amc.yaml')\" &&
+  export TEAM_ROUTE=\"\$(yq -o=json -I=0 '{
+      \"receiver\": strenv(AMC_PREFIX) + .spec.route.receiver,
+      \"matchers\": [\"namespace=\\\"\" + .metadata.namespace + \"\\\"\"],
+      \"continue\": true,
+      \"routes\": [.spec.route.routes[] | {
+        \"receiver\": strenv(AMC_PREFIX) + .receiver,
+        \"matchers\": [.matchers[] | .name + (.matchType // \"=\") + \"\\\"\" + .value + \"\\\"\"]}]
+    }' '$WORK/amc.yaml')\" &&
+  export TEAM_RECEIVERS=\"\$(yq -o=json -I=0 '[.spec.receivers[] | {\"name\": strenv(AMC_PREFIX) + .name}]' '$WORK/amc.yaml')\" &&
+  yq '.route.routes = [env(TEAM_ROUTE)] + .route.routes | .receivers += env(TEAM_RECEIVERS)' '$WORK/am-root.yaml' >'$WORK/am-emulated.yaml' &&
+  amtool check-config '$WORK/am-emulated.yaml'"
+if [ -s "$WORK/am-emulated.yaml" ]; then
+  route_tests "$WORK/am-emulated.yaml" "route"
+else
+  fail "route tests skipped: no emulated config"
+fi
+# The Operator turns each inhibitRule into an inhibit_rules entry of the generated config and adds
+# namespace="<its namespace>" to both sides (OnNamespace). Emulated the same way.
+# build_inhibit: the expense inhibitRules as Alertmanager inhibit_rules (+ namespace matcher)
+build_inhibit() {
+  local ns rules
+  ns="$(yq '.metadata.namespace' "$WORK/amc.yaml")" || return 1
+  rules="$(NS="$ns" yq -o=json -I=0 '[.spec.inhibitRules[] | {
+      "source_matchers": ([.sourceMatch[] | .name + (.matchType // "=") + "\"" + .value + "\""] + ["namespace=\"" + strenv(NS) + "\""]),
+      "target_matchers": ([.targetMatch[] | .name + (.matchType // "=") + "\"" + .value + "\""] + ["namespace=\"" + strenv(NS) + "\""]),
+      "equal": .equal}]' "$WORK/amc.yaml")" || return 1
+  TEAM_INHIBIT="$rules" yq '.inhibit_rules = ((.inhibit_rules // []) + env(TEAM_INHIBIT))' "$WORK/am-emulated.yaml" >"$WORK/am-inhibit.yaml" &&
+    amtool check-config "$WORK/am-inhibit.yaml"
+}
+check "inhibit: add the expense inhibitRules to the emulated config" build_inhibit
+if [ -s "$WORK/am-inhibit.yaml" ]; then
+  inhibit_tests "$WORK/am-inhibit.yaml" "inhibit"
+else
+  fail "inhibition tests skipped: no emulated config"
+fi
+
+# ---- 5. logs: Loki, Alloy, LogQL rules, the frontend's nginx config -----------------
+section "5. logs (Loki, Alloy, LogQL rules, nginx)"
+LOKI_VERSION="$(tf_default loki_chart_version)"
+ALLOY_VERSION="$(tf_default alloy_chart_version)"
+check "logs: render loki-values.yaml.tftpl (sample bucket/region/retention)" render k8s/platform/loki-values.yaml.tftpl "$WORK/loki-values.yaml"
+check "logs: helm template loki ${LOKI_VERSION:-?} (community chart, version from terraform/variables.tf)" bash -c "
+  [ -n '$LOKI_VERSION' ] &&
+  helm template loki loki --repo https://grafana-community.github.io/helm-charts \
+    --version '$LOKI_VERSION' -n monitoring -f '$WORK/loki-values.yaml' >'$WORK/loki.yaml'"
+# expect_in <file> <name> <yq expression over all documents> <expected output>
+expect_in() {
+  local got
+  got="$(yq ea "$3" "$1" 2>&1 | tr -d '\r' | grep -v '^---$')"
+  if [ "$got" = "$4" ]; then pass "$2"; else echo "      expected: $4"; echo "      got:      $got"; fail "$2"; fi
+}
+if [ -s "$WORK/loki.yaml" ]; then
+  expect_in "$WORK/loki.yaml" "logs: one Loki StatefulSet, 1 replica, service account loki" 'select(.kind == "StatefulSet") | .metadata.name + " " + (.spec.replicas | tostring) + " " + .spec.template.spec.serviceAccountName' "loki 1 loki"
+  expect_in "$WORK/loki.yaml" "logs: Service loki has port 3100 (Alloy, Grafana, ruler URLs)" 'select(.kind == "Service" and .metadata.name == "loki") | .spec.ports[] | select(.port == 3100) | .name' "http-metrics"
+  expect_in "$WORK/loki.yaml" "logs: rules sidecar watches loki_rule=1 in ALL namespaces into /rules/fake" 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "loki-sc-rules") | [.env[] | select(.name == "LABEL" or .name == "LABEL_VALUE" or .name == "NAMESPACE" or .name == "FOLDER") | .value] | join(" ")' "loki_rule 1 /rules/fake ALL"
+  expect_in "$WORK/loki.yaml" "logs: Loki config: tenantless, retention, ruler -> kps Alertmanager" 'select(.kind == "ConfigMap" and .metadata.name == "loki") | .data["config.yaml"] | from_yaml | [.auth_enabled, .limits_config.retention_period, .compactor.retention_enabled, .ruler.alertmanager_url] | map(tostring) | join(" ")' "false ${SAMPLE_RETENTION}h true http://kps-alertmanager.monitoring.svc:9093"
+  expect_in "$WORK/loki.yaml" "logs: no access keys in the Loki config (Pod Identity)" 'select(.kind == "ConfigMap" and .metadata.name == "loki") | .data["config.yaml"] | from_yaml | [.. | select(key == "access_key_id" or key == "secret_access_key" or key == "accessKeyId" or key == "secretAccessKey") | select(. != null)] | length' "0"
+fi
+check "logs: helm template alloy ${ALLOY_VERSION:-?} with config.alloy" bash -c "
+  [ -n '$ALLOY_VERSION' ] &&
+  F=k8s/platform/alloy/config.alloy yq -n '.alloy.configMap.content = load_str(strenv(F))' >'$WORK/alloy-content.yaml' &&
+  helm template alloy alloy --repo https://grafana.github.io/helm-charts --version '$ALLOY_VERSION' -n monitoring \
+    -f k8s/platform/alloy-values.yaml -f '$WORK/alloy-content.yaml' >'$WORK/alloy.yaml'"
+if [ -s "$WORK/alloy.yaml" ]; then
+  expect_in "$WORK/alloy.yaml" "logs: Alloy is a DaemonSet that rolls on a config change (checksum/config)" 'select(.kind == "DaemonSet") | .spec.template.metadata.annotations | has("checksum/config")' "true"
+fi
+check "logs: alloy fmt (config.alloy is formatted)" alloy fmt --test k8s/platform/alloy/config.alloy
+check "logs: alloy validate (config.alloy)" alloy validate k8s/platform/alloy/config.alloy
+check "logs: no double curly braces in config.alloy (the chart runs it through Helm tpl)" bash -c '! grep -n "{{" k8s/platform/alloy/config.alloy'
+
+check "logs: extract the expense LogQL rules (ConfigMap expense-loki-rules)" bash -c "
+  yq '.data[\"expense-logs.yaml\"]' k8s/expense/monitoring/loki-rules.yaml >'$WORK/expense-logs.yaml' && [ -s '$WORK/expense-logs.yaml' ]"
+check "logs: lokitool rules lint (LogQL parses)" lokitool rules lint --dry-run "$WORK/expense-logs.yaml"
+check "logs: lokitool rules check" lokitool rules check "$WORK/expense-logs.yaml"
+check "logs: every LogQL alert carries team=expense, namespace=expense, severity, annotation logql" bash -c "
+  bad=\"\$(yq '[.groups[].rules[] | select(.labels.team != \"expense\" or .labels.namespace != \"expense\" or .labels.severity == null or .annotations.logql == null) | .alert] | join(\" \")' '$WORK/expense-logs.yaml')\" &&
+  [ -z \"\$bad\" ] || { echo \"missing labels/annotation: \$bad\"; exit 1; }"
+
+# nginx -t with the frontend image's own nginx (and its nginx.conf, which loads ngx_otel_module and
+# includes our file inside http {}). "backend" (upstream) and the otel exporter host must resolve at
+# config test time: both mapped to 127.0.0.1.
+nginx_test() {
+  local conf="$WORK/default.conf" image runtime
+  yq 'select(.kind == "ConfigMap" and .metadata.name == "frontend-nginx") | .data["default.conf"]' k8s/expense/app/frontend.yaml >"$conf" &&
+    [ -s "$conf" ] || { echo "no default.conf in k8s/expense/app/frontend.yaml"; return 1; }
+  image="$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "frontend") | .image' k8s/expense/app/frontend.yaml)"
+  echo "image: $image"
+  runtime="$(command -v docker || command -v podman)"
+  if [ -n "$runtime" ]; then
+    "$runtime" run --rm --add-host backend:127.0.0.1 --add-host alloy.monitoring.svc.cluster.local:127.0.0.1 --entrypoint nginx \
+      -v "$conf:/etc/nginx/conf.d/default.conf:ro" "$image" -t
+  elif kubectl get --raw /version >/dev/null 2>&1; then
+    kubectl -n default run "nginx-t-$$" --rm -i --quiet --restart=Never --image="$image" --command -- \
+      sh -c 'echo "127.0.0.1 backend alloy.monitoring.svc.cluster.local" >>/etc/hosts && cat >/etc/nginx/conf.d/default.conf && nginx -t' <"$conf"
+  else
+    echo "no docker/podman here and no cluster access: run it on the workstation (pod in namespace default)"
+    return 1
+  fi
+}
+check "logs: nginx -t of the frontend's default.conf (image's nginx + otel module)" nginx_test
+
+# ---- 6. dashboards ------------------------------------------------------------------
+# Every query of every dashboard, Grafana variables replaced ($__rate_interval -> 5m,
+# $__range -> 1h, $__interval / $__auto -> 1m, any other $var -> .*):
+#   PromQL (datasource prometheus) -> recording rules -> promtool check rules
+#   LogQL  (datasource loki)       -> metric queries as they are, log queries wrapped in
+#                                     count_over_time(... [1m]) -> lokitool rules lint
+section "6. dashboard queries (promtool, lokitool)"
+check "dashboards: valid JSON" bash -c 'for f in k8s/*/dashboards/*.json; do jq empty "$f" || { echo "$f"; exit 1; }; done'
+# dashboard_rules <prometheus|loki>: every target of that datasource type as a rule group
+dashboard_rules() {
+  jq -s --arg ds "$1" '{groups: [{name: "dashboards", rules: (
+      [.[] | .. | objects | select(has("targets")) | . as $p | .targets[]
+        | select(((.datasource.type // $p.datasource.type) // "prometheus") == $ds) | .expr | strings]
+      | map(gsub("\\$__rate_interval"; "5m") | gsub("\\$__range"; "1h") | gsub("\\$__interval"; "1m") | gsub("\\$__auto"; "1m")
+            | gsub("\\$[A-Za-z_][A-Za-z0-9_]*"; ".*")
+            | if $ds == "loki" and startswith("{") then "count_over_time(" + . + " [1m])" else . end)
+      | to_entries | map({record: ("dashboard:query" + (.key | tostring)), expr: .value}))}]}' k8s/*/dashboards/*.json
+}
+check "dashboards: every PromQL query parses (promtool)" bash -c "
+  $(declare -f dashboard_rules); dashboard_rules prometheus >'$WORK/dashboard-promql.json' &&
+  echo \"\$(jq '.groups[0].rules | length' '$WORK/dashboard-promql.json') queries\" &&
+  promtool check rules '$WORK/dashboard-promql.json'"
+check "dashboards: every LogQL query parses (lokitool)" bash -c "
+  $(declare -f dashboard_rules); dashboard_rules loki | yq -P >'$WORK/dashboard-logql.yaml' &&
+  echo \"\$(yq '.groups[0].rules | length' '$WORK/dashboard-logql.yaml') queries\" &&
+  lokitool rules lint --dry-run '$WORK/dashboard-logql.yaml'"
+
+# ---- 7. traces: Tempo ------------------------------------------------------------------
+section "7. traces (Tempo helm template)"
+TEMPO_VERSION="$(tf_default tempo_chart_version)"
+TEMPO_RETENTION="$(tf_default tempo_retention_hours)"
+# Same template variable names as Loki's values (bucket, region, retention): own sample values.
+render_tempo() { SAMPLE_BUCKET="expense-tempo-123456789012-$SAMPLE_REGION" SAMPLE_RETENTION="$TEMPO_RETENTION" render "$@"; }
+check "traces: render tempo-values.yaml.tftpl (sample bucket/region, retention ${TEMPO_RETENTION:-?}h)" render_tempo k8s/platform/tempo-values.yaml.tftpl "$WORK/tempo-values.yaml"
+check "traces: helm template tempo ${TEMPO_VERSION:-?} (community chart, version from terraform/variables.tf)" bash -c "
+  [ -n '$TEMPO_VERSION' ] &&
+  helm template tempo tempo --repo https://grafana-community.github.io/helm-charts \
+    --version '$TEMPO_VERSION' -n monitoring -f '$WORK/tempo-values.yaml' >'$WORK/tempo.yaml'"
+if [ -s "$WORK/tempo.yaml" ]; then
+  expect_in "$WORK/tempo.yaml" "traces: one Tempo StatefulSet, 1 replica, service account tempo (Pod Identity)" 'select(.kind == "StatefulSet") | .metadata.name + " " + (.spec.replicas | tostring) + " " + .spec.template.spec.serviceAccountName' "tempo 1 tempo"
+  expect_in "$WORK/tempo.yaml" "traces: Service tempo has 3200 (query, metrics) and 4317 (OTLP from Alloy)" 'select(.kind == "Service" and .metadata.name == "tempo") | [.spec.ports[] | select(.port == 3200 or .port == 4317) | .name] | join(",")' "tempo-prom-metrics,grpc-tempo-otlp"
+  expect_in "$WORK/tempo.yaml" "traces: S3 backend in the sample region, retention ${TEMPO_RETENTION}h" 'select(.kind == "ConfigMap" and .metadata.name == "tempo") | .data["tempo.yaml"] | from_yaml | [.storage.trace.backend, .storage.trace.s3.region, .backend_worker.compaction.block_retention] | join(" ")' "s3 $SAMPLE_REGION ${TEMPO_RETENTION}h"
+  expect_in "$WORK/tempo.yaml" "traces: metrics-generator remote-writes to kps Prometheus with exemplars" 'select(.kind == "ConfigMap" and .metadata.name == "tempo") | .data["tempo.yaml"] | from_yaml | .metrics_generator.storage.remote_write[0] | .url + " " + (.send_exemplars | tostring)' "http://kps-prometheus.monitoring.svc:9090/api/v1/write true"
+  expect_in "$WORK/tempo.yaml" "traces: no access keys in the Tempo config (Pod Identity)" 'select(.kind == "ConfigMap" and .metadata.name == "tempo") | .data["tempo.yaml"] | from_yaml | [.. | select(key == "access_key" or key == "secret_key" or key == "access_key_id" or key == "secret_access_key") | select(. != null and . != "")] | length' "0"
+fi
+if [ -s "$WORK/alloy.yaml" ]; then
+  expect_in "$WORK/alloy.yaml" "traces: Service alloy has OTLP 4317/4318 and internalTrafficPolicy Local (spans stay on the node)" 'select(.kind == "Service" and .metadata.name == "alloy") | ([.spec.ports[] | select(.port == 4317 or .port == 4318) | .name] | join(",")) + " " + .spec.internalTrafficPolicy' "otlp-grpc,otlp-http Local"
+fi
+
+summary
