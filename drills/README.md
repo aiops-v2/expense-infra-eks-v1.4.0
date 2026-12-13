@@ -180,7 +180,7 @@ Before a drill: `drills/db/restore-mysql.sh save` and `drills/db/reset-slow-log.
 | [D09](db/D09-slow-query-through-the-app.md) | `slow-query?seconds=2` x20 | `MySQLSlowQueryLogged` (+ `BackendDBTimeHigh`) | #expense-alerts |
 | [D10](db/D10-n-plus-one.md) | `n-plus-one?n=150` x20 | none at first | - |
 | [D11](db/D11-backend-cpu.md) | `cpu?ms=800` loop | `ContainerCPUThrottled` | #expense-alerts |
-| [D12](db/D12-big-response.md) | k6 `SCENARIO=export` from a laptop through the ALB: `GET /api/expenses/export` (50,000 rows, ~4.7 MB CSV) | none (download time is not an outage) | - |
+| [D12](db/D12-big-response.md) | k6 `SCENARIO=export` from a laptop through the ALB: `GET /api/expenses/export` (50,000 rows, ~4.2 MB CSV) | none (download time is not an outage) | - |
 | [D13](db/D13-small-buffer-pool.md) | buffer pool 5 MB + browse | `MySQLBufferPoolHitLow` | #expense-alerts |
 | [D14](db/D14-mysql-restart.md) | delete mysql-0 | `MySQLRestarted` (+ MySQLDown); backend effects inhibited | #expense-alerts |
 | [D15](db/D15-db-unreachable.md) | `netem.sh expense mysql-0 loss=100%` | `BackendCannotReachMySQL`, `BackendDBErrors`; **no** MySQLDown | #expense-alerts |

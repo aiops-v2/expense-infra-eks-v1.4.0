@@ -441,7 +441,7 @@ its own `k6-journey-*@lab.local` user). The summary shows k6's phases (`http_req
 
 Scenario `export` (drill D12): `k6 run -e DOMAIN="$DOMAIN" -e SCENARIO=export [-e FORMAT=json] load/journey.js`, from a
 laptop. 1 VU signs in as the seeded `drill-user@lab.local` (`drills/db/seed.yaml`) and downloads
-`GET /api/expenses/export` (50,000 rows: ~4.7 MB CSV, ~12 MB JSON) for 2 minutes; `export_body_kb` shows the size.
+`GET /api/expenses/export` (50,000 rows: ~4.2 MB CSV, ~12 MB JSON) for 2 minutes; `export_body_kb` shows the size.
 `http_req_receiving` against `server_app_ms` is the point.
 
 ## Changing something

@@ -4,7 +4,7 @@
 
 A real route, through the ALB, from outside AWS: `GET /api/expenses/export` returns every expense of
 the signed-in user (JSON, or CSV with `?format=csv`), capped at 50,000 rows. drill-user (the seed) has
-~300,000, so the export is always the full 50,000: ~4.7 MB as CSV, ~12 MB as JSON. No debug endpoint,
+~300,000, so the export is always the full 50,000: ~4.2 MB as CSV, ~12 MB as JSON. No debug endpoint,
 no port-forward: the request is traced from nginx like any user request.
 
 Times and sizes below are estimates: check them on your cluster and correct.
@@ -47,8 +47,8 @@ would be a different drill (03).
 
 | Signal | Where | Expected |
 | --- | --- | --- |
-| `http_req_receiving` large, `server_app_ms` small | k6 summary | laptop: seconds vs a few hundred ms; workstation: receiving much smaller |
-| `export_body_kb` | k6 summary | ~4,700 (CSV) / ~12,000 (JSON) |
+| `http_req_receiving` vs `server_app_ms` | k6 summary | server ~1-2 s for 50,001 rows (1.6 s measured against a local MySQL 8.4); receiving from a laptop grows with the size and your bandwidth (JSON, ~11 MB, makes the contrast clearer); from the workstation receiving is small |
+| `export_body_kb` | k6 summary | ~4,150 (CSV) / ~11,300 (JSON) |
 | `body_bytes_sent`, `request_time`, `upstream_response_time` | `{namespace="expense", container="frontend"} \| json \| uri="/api/expenses/export"` | millions of bytes; `request_time` ≥ `upstream_response_time` |
 | backend line: `responseTime`, `db_ms`, `db_queries: 1` | `{namespace="expense", container="backend"} \| json \| route="/api/expenses/export"` | `db_ms` is most of `responseTime` |
 | ALB: `target_processing_time` vs the client's total; `sent_bytes` | `scripts/alb-request.sh "<X-Amzn-Trace-Id>"` (~5 min later) | target time ≈ the server's time; the client's total (curl `time_total`, k6 duration) much larger: the download is not in any ALB time |
@@ -62,7 +62,7 @@ would be a different drill (03).
 Three clocks for one request:
 
 1. **The server** (backend span, `responseTime`, `Server-Timing app`): run the query, build the body,
-   hand it to the socket. A few hundred ms.
+   hand it to the socket. About 1-2 s here, almost all of it the one query (`db_ms`).
 2. **The ALB** (`target_processing_time`): until the first response byte came back from nginx. Close
    to the server's time. `response_processing_time` ends when the ALB *starts* sending to the client.
 3. **The user** (k6 duration, curl `time_total`, DevTools "Content Download"): plus the download of

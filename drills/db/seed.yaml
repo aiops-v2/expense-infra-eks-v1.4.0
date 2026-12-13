@@ -1,5 +1,5 @@
 # Drill seed: user drill-user@lab.local with ~300,000 expenses, so a missing index hurts (D03, D13)
-# and GET /api/expenses/export returns its full 50,000-row cap (D12: ~4.7 MB CSV, ~12 MB JSON).
+# and GET /api/expenses/export returns its full 50,000-row cap (D12: ~4.2 MB CSV, ~12 MB JSON).
 #   kubectl apply -f drills/db/seed.yaml && kubectl -n expense logs -f job/drill-db-seed
 # Undo: drills/db/unseed.yaml.
 #

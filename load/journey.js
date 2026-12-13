@@ -11,7 +11,7 @@
 //   k6 run -e DOMAIN=<domain> -e SCENARIO=export [-e FORMAT=json] load/journey.js
 // 1 VU, 2 minutes: signs in as drill-user@lab.local (drills/db/seed.yaml, lab password; override with
 // -e DRILL_EMAIL / -e DRILL_PASSWORD) and downloads GET /api/expenses/export again and again: 50,000
-// rows (the cap), ~4.7 MB as CSV (default), ~12 MB as JSON. One VU on purpose: each export is built
+// rows (the cap), ~4.2 MB as CSV (default), ~12 MB as JSON. One VU on purpose: each export is built
 // in memory in a backend pod with a 256Mi limit.
 //
 // What the summary shows (k6 built-in trends, per phase of every request):
@@ -43,7 +43,7 @@ if (!BASE_URL) {
 const scenarios = {
   // 5 VUs x ~1 request/s for 3 minutes
   journey: { executor: 'constant-vus', vus: 5, duration: '3m' },
-  // D12: 1 VU downloading the drill user's export (~4.7 MB CSV / ~12 MB JSON), 2 minutes
+  // D12: 1 VU downloading the drill user's export (~4.2 MB CSV / ~12 MB JSON), 2 minutes
   export: { executor: 'constant-vus', vus: 1, duration: '2m' },
 };
 if (!scenarios[SCENARIO]) {
@@ -53,6 +53,10 @@ if (!scenarios[SCENARIO]) {
 export const options = {
   scenarios: { [SCENARIO]: scenarios[SCENARIO] },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)'],
+  // The API's session is a cookie (expense_token, set by signup/signin; no Authorization header).
+  // k6 empties every VU's cookie jar after each iteration by default: then every request after the
+  // first iteration is a 401. Keep the jar: each VU signs up (or in) once and stays signed in.
+  noCookiesReset: true,
 };
 
 const serverApp = new Trend('server_app_ms', true);
@@ -91,10 +95,11 @@ function record(res) {
   outside.add(Math.max(0, res.timings.waiting - st.app));
 }
 
-// The backend's session cookie is Secure: over plain http (port-forward) store it again without Secure.
+// The backend's session cookie is Secure: over plain http (port-forward, local) store it again
+// without Secure, or k6 would not send it back. Kept across iterations: options.noCookiesReset.
 function keepSession(res) {
   const cookie = (res.cookies.expense_token || [])[0];
-  if (!cookie) fail('signup returned no expense_token cookie');
+  if (!cookie) fail('signup/signin returned no expense_token cookie');
   http.cookieJar().set(BASE_URL, 'expense_token', cookie.value, { path: '/' });
 }
 
@@ -146,7 +151,7 @@ function signInDrillUser() {
   signedIn = true;
 }
 
-// D12: a big body, through the ALB. The server is done in well under a second; the download
+// D12: a big body, through the ALB. The server's time (~1-2 s for 50,001 rows) is the same from anywhere; the download
 // (http_req_receiving) is what the user waits for.
 function exportAll() {
   if (!signedIn) signInDrillUser();
