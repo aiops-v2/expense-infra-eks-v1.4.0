@@ -18,7 +18,8 @@
 #                                              retention, metrics-generator -> Prometheus)
 #   scripts/check.sh --live   the six route tests and the inhibition test against the config Alertmanager
 #                             really runs (Secret alertmanager-kps-alertmanager-generated), the Loki
-#                             ruler has loaded the expense log rules, and the backend's debug routes
+#                             ruler has loaded the expense log rules (one fetch, port-forward to
+#                             svc/loki), and the backend's debug routes
 #                             are a 404 from nginx through the ALB in any letter case; needs kubectl
 #                             access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
 #
@@ -39,7 +40,13 @@ case "$MODE" in
 esac
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+PF_PIDS=() # --live: background kubectl port-forwards, stopped on exit
+cleanup() {
+  [ "${#PF_PIDS[@]}" -eq 0 ] || kill "${PF_PIDS[@]}" 2>/dev/null
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM # the EXIT trap still runs
 
 FAILED=()
 pass() { echo "PASS  $1"; }
@@ -145,6 +152,21 @@ summary() {
   exit 1
 }
 
+# port_forward <service> <local port> <service port>: kubectl port-forward to a monitoring Service in
+# the background (stopped by the EXIT trap); returns once the local port answers, at most 10 s.
+port_forward() {
+  local pid
+  kubectl -n monitoring port-forward "svc/$1" "$2:$3" >/dev/null 2>&1 &
+  pid=$!
+  PF_PIDS+=("$pid")
+  for _ in $(seq 1 20); do
+    curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$2/" && return 0
+    kill -0 "$pid" 2>/dev/null || return 1 # port-forward gave up
+    sleep 0.5
+  done
+  return 1
+}
+
 # ================================================================== --live
 if [ "$MODE" = --live ]; then
   section "routes: the generated config in the cluster"
@@ -160,12 +182,21 @@ if [ "$MODE" = --live ]; then
   fi
 
   section "logs: the Loki ruler (tenant fake) has the expense rules"
-  check "live: Loki ruler lists group expense_logs (BackendErrorLogsHigh, BackendCannotReachMySQL, FrontendServing5xx)" bash -c '
-    kubectl get --raw "/api/v1/namespaces/monitoring/services/loki:3100/proxy/prometheus/api/v1/rules" |
-      jq -e "[.data.groups[] | select(.name == \"expense_logs\") | .rules[].name] | sort == [\"BackendCannotReachMySQL\", \"BackendErrorLogsHigh\", \"FrontendServing5xx\"]"'
-  check "live: Loki ruler lists group expense_mysql_logs (MySQLAccessDeniedLogged, MySQLDeadlockLogged, MySQLSlowQueryLogged)" bash -c '
-    kubectl get --raw "/api/v1/namespaces/monitoring/services/loki:3100/proxy/prometheus/api/v1/rules" |
-      jq -e "[.data.groups[] | select(.name == \"expense_mysql_logs\") | .rules[].name] | sort == [\"MySQLAccessDeniedLogged\", \"MySQLDeadlockLogged\", \"MySQLSlowQueryLogged\"]"'
+  # The rules are fetched ONCE, through a port-forward: through the API server's service proxy
+  # (kubectl get --raw .../services/loki:3100/proxy/...) each call took tens of seconds and had no
+  # timeout. The proxy stays as the fallback if the port-forward doesn't come up, with a timeout.
+  RULES="$WORK/loki-rules.json"
+  if port_forward loki 13100 3100; then
+    curl -s --max-time 10 http://127.0.0.1:13100/prometheus/api/v1/rules >"$RULES"
+  fi
+  if ! jq -e .data "$RULES" >/dev/null 2>&1; then
+    echo "      (port-forward to svc/loki failed: asking through the API server proxy instead)"
+    timeout 30 kubectl get --raw "/api/v1/namespaces/monitoring/services/loki:3100/proxy/prometheus/api/v1/rules" >"$RULES" 2>/dev/null
+  fi
+  check "live: Loki ruler lists group expense_logs (BackendErrorLogsHigh, BackendCannotReachMySQL, FrontendServing5xx)" \
+    jq -e '[.data.groups[] | select(.name == "expense_logs") | .rules[].name] | sort == ["BackendCannotReachMySQL", "BackendErrorLogsHigh", "FrontendServing5xx"]' "$RULES"
+  check "live: Loki ruler lists group expense_mysql_logs (MySQLAccessDeniedLogged, MySQLDeadlockLogged, MySQLSlowQueryLogged)" \
+    jq -e '[.data.groups[] | select(.name == "expense_mysql_logs") | .rules[].name] | sort == ["MySQLAccessDeniedLogged", "MySQLDeadlockLogged", "MySQLSlowQueryLogged"]' "$RULES"
 
   section "app: /api/debug/ is blocked at nginx, through the ALB, in any letter case"
   # nginx's own 404 is an HTML page; a 404 from the backend would be JSON. Each must be nginx's.
