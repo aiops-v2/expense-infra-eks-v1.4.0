@@ -183,8 +183,22 @@ and `exemplar-storage`), then stopping Tempo to see the failure metrics.
 | Tempo, not seen locally | `tempo_discarded_spans_total{reason,tenant}` (exists in the binary, appears only after a discard), `tempodb_backend_request_duration_seconds` (exists in the binary; the local run used local storage, not S3). **Verify live** |
 | Prometheus | `prometheus_tsdb_exemplar_exemplars_in_storage`, `prometheus_tsdb_exemplar_series_with_exemplars_in_storage`, `prometheus_tsdb_exemplar_max_exemplars` |
 
-Series counts (span metrics + service graph < 2,000; performance_schema + new MySQL collectors < 500): **verify live**
-with `count({__name__=~"traces_.*"})` and `count({__name__=~"mysql_perf_schema_.*|mysql_info_schema_.*"})`.
+Series counts. Span metrics + service graph (< 2,000): **verify live** with `count({__name__=~"traces_.*"})`.
+
+MySQL (budget: the collectors added in v1.4.0 < 500), **measured live** on the v1.4.0 cluster with
+`count by (c) (label_replace({namespace="expense", job="mysql"}, "c", "$1", "__name__", "mysql_(info_schema_innodb_metrics|info_schema_processlist|perf_schema|global_status|global_variables)_.*"))`:
+
+| Collector | Series | |
+| --- | --- | --- |
+| `--collect.info_schema.innodb_metrics` | 73 | new in v1.4.0 |
+| `--collect.perf_schema.eventsstatements` (top 50 digests) | 57 | new in v1.4.0; grows with the number of digests, at most 50 of them |
+| `--collect.info_schema.processlist` (`min_time=1`) | 9 | new in v1.4.0 |
+| **new collectors together** | **139** | within the budget (< 500): no flag changes |
+| `global_variables` | 471 | exporter default, not part of the budget |
+| `global_status` | 466 | exporter default, not part of the budget |
+
+Of the innodb_metrics series only `mysql_info_schema_innodb_metrics_lock_lock_deadlocks_total` is used
+(`MySQLDeadlocks`, its panel); MySQL 8 has no deadlock counter in global status.
 
 ## Database: mysqld-exporter collectors and metric names (v1.4.0)
 

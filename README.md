@@ -333,7 +333,7 @@ Where each number comes from:
 | Source | What | Where |
 | --- | --- | --- |
 | k6 `load/journey.js`, DevTools | the client's total and its phases (DNS, connect, TLS, waiting, receiving) | workstation / laptop |
-| ALB access logs | `request_processing_time`, `target_processing_time`, `response_processing_time` per request (S3, every ~5 min) | `scripts/alb-request.sh "<X-Amzn-Trace-Id>"`, optional Athena: `docs/athena-alb.sql` |
+| ALB access logs | `request_processing_time`, `target_processing_time`, `response_processing_time` per request (S3, every ~5 min) | `scripts/alb-request.sh "<X-Amzn-Trace-Id>"` (last 15 min; `--minutes N` or `--at TIME` for older), optional Athena: `docs/athena-alb.sql` |
 | CloudWatch (Grafana datasource) | `TargetResponseTime`, request counts, 5xx of the ALB, 1-minute averages | Expense / Request journey |
 | nginx JSON log | `request_time`, `upstream_connect_time`, `upstream_header_time`, `upstream_response_time`, `trace_id`, `amzn_trace_id` | Loki |
 | backend | `responseTime`, `db_ms`, `db_wait_ms` (log line), `Server-Timing`, `http_request_duration_seconds`, `db_query_duration_seconds`, `db_pool_acquire_seconds` | Loki, Prometheus |
@@ -342,6 +342,11 @@ Where each number comes from:
 
 The dashboard **Expense / Request journey** puts the averages side by side (one bar per segment), with the CloudWatch
 ALB numbers, exemplars, span metrics and the service graph.
+All sources count the same requests: `/api/` only, without `/api/health/*`, `/api/debug/*` and the blackbox probe
+(CloudWatch has no path filter: the ALB numbers are the frontend target group's, pages and static files included).
+"Requests in the window" shows how many requests each average is built from. The CloudWatch dimensions
+LoadBalancer and TargetGroup are written into every CloudWatch query by Terraform (outputs `alb_arn_suffix`,
+`frontend_tg_arn_suffix`), as literal values, not dashboard variables.
 
 ## Database observability
 

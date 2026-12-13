@@ -122,6 +122,11 @@ output "alb_logs_prefix" {
 }
 
 output "alb_arn_suffix" {
-  description = "The ALB's CloudWatch dimension LoadBalancer (app/<name>/<id>): the alb variable of the Request journey dashboard."
+  description = "The ALB's CloudWatch dimension LoadBalancer (app/<name>/<id>): written into the Request journey dashboard's CloudWatch queries by Terraform."
   value       = aws_lb.main.arn_suffix
+}
+
+output "frontend_tg_arn_suffix" {
+  description = "The frontend target group's CloudWatch dimension TargetGroup (targetgroup/<name>/<id>): written into the Request journey dashboard's CloudWatch queries by Terraform."
+  value       = aws_lb_target_group.route["frontend"].arn_suffix
 }

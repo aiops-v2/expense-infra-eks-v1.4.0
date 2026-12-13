@@ -8,7 +8,8 @@
    `X-Amzn-Trace-Id`, `Server-Timing` (dbwait, db, app).
 2. Grafana -> **Expense / Request journey** -> paste the request_id -> "Every log line of the request".
 3. Click its `trace_id` -> the trace; in Tempo a span -> "Logs for this span".
-4. After ~5 minutes: `scripts/alb-request.sh <X-Amzn-Trace-Id>` on the workstation.
+4. After ~5 minutes: `scripts/alb-request.sh <X-Amzn-Trace-Id>` on the workstation (later than 15 minutes:
+   add `--minutes 60` or `--at "<the request's time>"`).
 
 ## Watch
 

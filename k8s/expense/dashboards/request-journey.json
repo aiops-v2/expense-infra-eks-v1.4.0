@@ -46,24 +46,27 @@
       },
       {
         "name": "alb",
-        "label": "ALB (LoadBalancer)",
-        "type": "query",
-        "datasource": {
-          "type": "cloudwatch",
-          "uid": "cloudwatch"
+        "label": "ALB (from Terraform)",
+        "type": "constant",
+        "query": "__ALB_ARN_SUFFIX__",
+        "current": {
+          "text": "__ALB_ARN_SUFFIX__",
+          "value": "__ALB_ARN_SUFFIX__"
         },
-        "query": {
-          "queryType": "dimensionValues",
-          "namespace": "AWS/ApplicationELB",
-          "region": "default",
-          "metricName": "RequestCount",
-          "dimensionKey": "LoadBalancer",
-          "refId": "alb-var"
+        "hide": 2,
+        "description": "CloudWatch dimension LoadBalancer of this stack's ALB (terraform output alb_arn_suffix)."
+      },
+      {
+        "name": "alb_tg",
+        "label": "Target group (frontend)",
+        "type": "constant",
+        "query": "__FRONTEND_TG_ARN_SUFFIX__",
+        "current": {
+          "text": "__FRONTEND_TG_ARN_SUFFIX__",
+          "value": "__FRONTEND_TG_ARN_SUFFIX__"
         },
-        "refresh": 1,
-        "includeAll": false,
-        "multi": false,
-        "sort": 1
+        "hide": 2,
+        "description": "CloudWatch dimension TargetGroup of the frontend target group (terraform output frontend_tg_arn_suffix)."
       }
     ]
   },
@@ -93,7 +96,7 @@
         "type": "datasource",
         "uid": "-- Mixed --"
       },
-      "description": "Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime.",
+      "description": "Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). RULE: all sources must count the same requests, or their difference means nothing. nginx: /api/ lines without /api/health/*, /api/debug/* and the blackbox probe (the backend's histogram skips the same). Backend: route=~/api/.* (matched routes; health excluded). ALB: the frontend target group only (TargetGroup dimension, Match exact), but CloudWatch cannot filter by path, so it also counts page and static-file requests and the blackbox probe: ALB -> nginx is only meaningful while /api/ traffic dominates (load/journey.js). Check 'Requests in the window' before trusting an average. Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime. A segment below 0 is shown as 0: look at Sources and Requests in the window.",
       "gridPos": {
         "x": 0,
         "y": 1,
@@ -112,7 +115,10 @@
           "metricName": "TargetResponseTime",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Average",
@@ -132,7 +138,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | request_time=~\"[0-9.]+\" | unwrap request_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | request_time=~\"[0-9.]+\" [5m])) * 1000",
+          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | request_time=~\"[0-9.]+\" | unwrap request_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | request_time=~\"[0-9.]+\" [5m])) * 1000",
           "legendFormat": "nginx request_time",
           "queryType": "range",
           "refId": "NGX",
@@ -143,7 +149,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | upstream_response_time=~\"[0-9.]+\" | unwrap upstream_response_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | upstream_response_time=~\"[0-9.]+\" [5m])) * 1000",
+          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | upstream_response_time=~\"[0-9.]+\" | unwrap upstream_response_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | upstream_response_time=~\"[0-9.]+\" [5m])) * 1000",
           "legendFormat": "nginx upstream_response_time",
           "queryType": "range",
           "refId": "UPS",
@@ -321,7 +327,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "ALB -> nginx",
+          "refId": "S1_ALB_NGINX",
           "type": "math",
           "expression": "($rALB * 1000) - $rNGX"
         },
@@ -330,7 +336,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "nginx",
+          "refId": "S2_NGINX",
           "type": "math",
           "expression": "$rNGX - $rUPS"
         },
@@ -339,7 +345,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "nginx -> backend",
+          "refId": "S3_NGINX_BACKEND",
           "type": "math",
           "expression": "$rUPS - $rBE"
         },
@@ -348,7 +354,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "backend code",
+          "refId": "S4_BACKEND",
           "type": "math",
           "expression": "$rBE - $rWAIT - $rDB"
         },
@@ -357,7 +363,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "pool wait",
+          "refId": "S5_POOL",
           "type": "math",
           "expression": "$rWAIT"
         },
@@ -366,7 +372,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "backend -> MySQL",
+          "refId": "S6_BACKEND_MYSQL",
           "type": "math",
           "expression": "$rDB - ($rMYS * $rQPR)"
         },
@@ -375,7 +381,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "refId": "MySQL",
+          "refId": "S7_MYSQL",
           "type": "math",
           "expression": "$rMYS * $rQPR"
         }
@@ -398,7 +404,92 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S1_ALB_NGINX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "ALB → nginx"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S2_NGINX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "nginx"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S3_NGINX_BACKEND"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "nginx → backend"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S4_BACKEND"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "backend code"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S5_POOL"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "pool wait"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S6_BACKEND_MYSQL"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "backend → MySQL"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "S7_MYSQL"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "MySQL"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "orientation": "horizontal",
@@ -419,17 +510,18 @@
       "id": 3,
       "type": "stat",
       "title": "Sources (avg ms, last 5m)",
-      "description": "The raw averages the segments are built from. ALB from CloudWatch (seconds x 1000); nginx from its JSON access log; backend from http_request_duration_seconds (sum/count); pool wait and DB time from the backend's log line (db_wait_ms, db_ms per request); MySQL = performance_schema server time per statement x db_queries per request.",
       "datasource": {
         "type": "datasource",
         "uid": "-- Mixed --"
       },
+      "description": "The raw averages the segments are built from, in ms. ALB: CloudWatch TargetResponseTime of the frontend target group (seconds x 1000); nginx: its JSON access log; backend: http_request_duration_seconds (sum/count); pool wait and DB time: the backend's log line (db_wait_ms, db_ms per request); MySQL: performance_schema server time per statement. Queries per request = db_queries in the backend's line. RULE: all sources must count the same requests (see Requests in the window).",
       "gridPos": {
         "x": 12,
         "y": 1,
         "w": 12,
-        "h": 10
+        "h": 6
       },
+      "timeFrom": "10m",
       "targets": [
         {
           "datasource": {
@@ -441,7 +533,10 @@
           "metricName": "TargetResponseTime",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Average",
@@ -452,28 +547,31 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "ALB target time (s)",
-          "refId": "A"
+          "label": "ALB target time",
+          "refId": "ALB",
+          "hide": true
         },
         {
           "datasource": {
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | request_time=~\"[0-9.]+\" | unwrap request_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | request_time=~\"[0-9.]+\" [5m])) * 1000",
+          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | request_time=~\"[0-9.]+\" | unwrap request_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | request_time=~\"[0-9.]+\" [5m])) * 1000",
           "legendFormat": "nginx request_time",
           "queryType": "range",
-          "refId": "B"
+          "refId": "NGX",
+          "hide": true
         },
         {
           "datasource": {
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | upstream_response_time=~\"[0-9.]+\" | unwrap upstream_response_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | upstream_response_time=~\"[0-9.]+\" [5m])) * 1000",
-          "legendFormat": "nginx upstream",
+          "expr": "sum(sum_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | upstream_response_time=~\"[0-9.]+\" | unwrap upstream_response_time [5m])) / sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" | upstream_response_time=~\"[0-9.]+\" [5m])) * 1000",
+          "legendFormat": "nginx upstream_response_time",
           "queryType": "range",
-          "refId": "C"
+          "refId": "UPS",
+          "hide": true
         },
         {
           "expr": "sum(rate(http_request_duration_seconds_sum{job=\"backend\", namespace=\"expense\", route=~\"/api/.*\", route!~\"/api/health.*\"}[5m])) / sum(rate(http_request_duration_seconds_count{job=\"backend\", namespace=\"expense\", route=~\"/api/.*\", route!~\"/api/health.*\"}[5m])) * 1000",
@@ -483,7 +581,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "refId": "D"
+          "refId": "BE",
+          "hide": true
         },
         {
           "datasource": {
@@ -491,9 +590,10 @@
             "uid": "loki"
           },
           "expr": "sum(sum_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_wait_ms=~\"[0-9.]+\" | unwrap db_wait_ms [5m])) / sum(count_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_wait_ms=~\"[0-9.]+\" [5m]))",
-          "legendFormat": "pool wait",
+          "legendFormat": "pool wait per request",
           "queryType": "range",
-          "refId": "E"
+          "refId": "WAIT",
+          "hide": true
         },
         {
           "datasource": {
@@ -501,9 +601,10 @@
             "uid": "loki"
           },
           "expr": "sum(sum_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_ms=~\"[0-9.]+\" | unwrap db_ms [5m])) / sum(count_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_ms=~\"[0-9.]+\" [5m]))",
-          "legendFormat": "DB time (client)",
+          "legendFormat": "DB time per request",
           "queryType": "range",
-          "refId": "F"
+          "refId": "DB",
+          "hide": true
         },
         {
           "datasource": {
@@ -511,51 +612,581 @@
             "uid": "loki"
           },
           "expr": "sum(sum_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_queries=~\"[0-9.]+\" | unwrap db_queries [5m])) / sum(count_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" | db_queries=~\"[0-9.]+\" [5m]))",
-          "legendFormat": "queries / request",
+          "legendFormat": "queries per request",
           "queryType": "range",
-          "refId": "G"
+          "refId": "QPR",
+          "hide": true
         },
         {
           "expr": "sum(rate(mysql_perf_schema_events_statements_seconds_total{job=\"mysql\", namespace=\"expense\", schema=\"expense\"}[5m])) / sum(rate(mysql_perf_schema_events_statements_total{job=\"mysql\", namespace=\"expense\", schema=\"expense\"}[5m])) * 1000",
-          "legendFormat": "MySQL / statement",
+          "legendFormat": "MySQL per statement",
           "range": true,
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "refId": "H"
+          "refId": "MYS",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rALB",
+          "type": "reduce",
+          "expression": "$ALB",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rNGX",
+          "type": "reduce",
+          "expression": "$NGX",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rUPS",
+          "type": "reduce",
+          "expression": "$UPS",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rBE",
+          "type": "reduce",
+          "expression": "$BE",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rWAIT",
+          "type": "reduce",
+          "expression": "$WAIT",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rDB",
+          "type": "reduce",
+          "expression": "$DB",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rQPR",
+          "type": "reduce",
+          "expression": "$QPR",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rMYS",
+          "type": "reduce",
+          "expression": "$MYS",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V1_ALB",
+          "type": "math",
+          "expression": "$rALB * 1000"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V2_NGX",
+          "type": "math",
+          "expression": "$rNGX"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V3_UPS",
+          "type": "math",
+          "expression": "$rUPS"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V4_BE",
+          "type": "math",
+          "expression": "$rBE"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V5_WAIT",
+          "type": "math",
+          "expression": "$rWAIT"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V6_DB",
+          "type": "math",
+          "expression": "$rDB"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V7_MYS",
+          "type": "math",
+          "expression": "$rMYS"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "V8_QPR",
+          "type": "math",
+          "expression": "$rQPR"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
+          "decimals": 2,
           "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V1_ALB"
+            },
+            "properties": [
               {
-                "color": "green",
-                "value": null
+                "id": "displayName",
+                "value": "ALB TargetResponseTime"
               }
             ]
           },
-          "decimals": 2
-        },
-        "overrides": []
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V2_NGX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "nginx request_time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V3_UPS"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "nginx upstream_response_time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V4_BE"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "backend (histogram)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V5_WAIT"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "pool wait / request"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V6_DB"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "DB time / request (client)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V7_MYS"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "MySQL / statement (server)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "V8_QPR"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "queries / request"
+              }
+            ]
+          }
+        ]
       },
       "options": {
+        "textMode": "value_and_name",
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Requests in the window (per 5 min)",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "How many requests each average above is built from, with the same filters. Red: fewer than 30 requests in 5 minutes, so an average is a few requests, not a trend (run load/journey.js). The nginx, backend histogram and backend log counts should be close: if not, the sources are not counting the same requests and the segments are wrong. ALB = mean RequestCount per minute x 5 for the frontend target group; it also counts pages, static files and the blackbox probe (CloudWatch has no path filter), so it is at least the nginx /api count.",
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 4
+      },
+      "timeFrom": "10m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "cloudwatch"
+          },
+          "queryMode": "Metrics",
+          "namespace": "AWS/ApplicationELB",
+          "metricName": "RequestCount",
+          "dimensions": {
+            "LoadBalancer": [
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
+            ]
+          },
+          "statistic": "Sum",
+          "period": "60",
+          "region": "default",
+          "matchExact": true,
+          "metricQueryType": 0,
+          "metricEditorMode": 0,
+          "id": "",
+          "expression": "",
+          "label": "ALB requests / min",
+          "refId": "CALB",
+          "hide": true
         },
-        "colorMode": "value",
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" [5m]))",
+          "legendFormat": "nginx /api lines",
+          "queryType": "range",
+          "refId": "CNGX",
+          "hide": true
+        },
+        {
+          "expr": "sum(increase(http_request_duration_seconds_count{job=\"backend\", namespace=\"expense\", route=~\"/api/.*\", route!~\"/api/health.*\"}[5m]))",
+          "legendFormat": "backend requests",
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "CBE",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" [5m]))",
+          "legendFormat": "backend lines",
+          "queryType": "range",
+          "refId": "CBEL",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCALB",
+          "type": "reduce",
+          "expression": "$CALB",
+          "reducer": "mean",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCNGX",
+          "type": "reduce",
+          "expression": "$CNGX",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCBE",
+          "type": "reduce",
+          "expression": "$CBE",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCBEL",
+          "type": "reduce",
+          "expression": "$CBEL",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "N1_ALB",
+          "type": "math",
+          "expression": "$rCALB * 5"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "N2_NGX",
+          "type": "math",
+          "expression": "$rCNGX"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "N3_BE",
+          "type": "math",
+          "expression": "$rCBE"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "N4_BEL",
+          "type": "math",
+          "expression": "$rCBEL"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 30
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "N1_ALB"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "ALB (frontend TG, all paths)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "N2_NGX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "nginx /api"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "N3_BE"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "backend histogram"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "N4_BEL"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "backend log lines"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "textMode": "value_and_name",
         "graphMode": "none",
-        "textMode": "value_and_name"
+        "colorMode": "value",
+        "justifyMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
       }
     },
     {
@@ -644,7 +1275,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "TargetResponseTime avg / p99",
-      "description": "From the ALB sending the request to the target's first response byte (pod time + network). Variable alb = the ALB's ARN suffix (Terraform output alb_arn_suffix).",
+      "description": "From the ALB sending the request to the target's first response byte (pod time + network). Frontend target group only (dimensions LoadBalancer + TargetGroup, Match exact): Grafana, Prometheus and Alertmanager behind the same ALB are left out. Dimensions written in by Terraform: LoadBalancer = __ALB_ARN_SUFFIX__ (output alb_arn_suffix), TargetGroup = __FRONTEND_TG_ARN_SUFFIX__ (output frontend_tg_arn_suffix).",
       "datasource": {
         "type": "cloudwatch",
         "uid": "cloudwatch"
@@ -666,7 +1297,10 @@
           "metricName": "TargetResponseTime",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Average",
@@ -690,7 +1324,10 @@
           "metricName": "TargetResponseTime",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "p99",
@@ -738,7 +1375,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "RequestCount (per minute)",
-      "description": "Requests the ALB handled, per 1-minute period.",
+      "description": "Requests the ALB sent to the frontend target group, per 1-minute period (TargetGroup dimension, Match exact). Health checks are not counted (AWS excludes them from ALB metrics).",
       "datasource": {
         "type": "cloudwatch",
         "uid": "cloudwatch"
@@ -760,7 +1397,10 @@
           "metricName": "RequestCount",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Sum",
@@ -808,7 +1448,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "5xx: ALB's own vs the targets'",
-      "description": "HTTPCode_ELB_5XX_Count = the ALB answered 5xx itself (no healthy target, timeout: 502/503/504); HTTPCode_Target_5XX_Count = nginx/backend answered 5xx. NewConnectionCount: new TCP connections from clients.",
+      "description": "HTTPCode_Target_5XX_Count = nginx/backend answered 5xx (frontend target group only). HTTPCode_ELB_5XX_Count = the ALB answered 5xx itself (no healthy target, timeout: 502/503/504) and NewConnectionCount = new TCP connections: CloudWatch has NO TargetGroup dimension for these two, so they cover the whole ALB (all four hosts).",
       "datasource": {
         "type": "cloudwatch",
         "uid": "cloudwatch"
@@ -830,7 +1470,7 @@
           "metricName": "HTTPCode_ELB_5XX_Count",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
             ]
           },
           "statistic": "Sum",
@@ -841,7 +1481,7 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "ELB 5xx",
+          "label": "ELB 5xx (whole ALB)",
           "refId": "A"
         },
         {
@@ -854,7 +1494,10 @@
           "metricName": "HTTPCode_Target_5XX_Count",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Sum",
@@ -865,7 +1508,7 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "Target 5xx",
+          "label": "Target 5xx (frontend)",
           "refId": "B"
         },
         {
@@ -878,7 +1521,7 @@
           "metricName": "NewConnectionCount",
           "dimensions": {
             "LoadBalancer": [
-              "$alb"
+              "__ALB_ARN_SUFFIX__"
             ]
           },
           "statistic": "Sum",
@@ -889,7 +1532,7 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "new connections",
+          "label": "new connections (whole ALB)",
           "refId": "C"
         }
       ],

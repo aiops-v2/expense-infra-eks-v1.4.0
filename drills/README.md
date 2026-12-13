@@ -177,7 +177,7 @@ Before a drill: `drills/db/restore-mysql.sh save` and `drills/db/reset-slow-log.
 | [D06](db/D06-pool-exhaustion.md) | `DB_POOL_SIZE=2` + k6 spike | `BackendDBPoolExhausted` (critical), `BackendDBPoolWaitHigh` | #expense-alerts + e-mail |
 | [D07](db/D07-connection-leak.md) | leak 1 connection / 30 s | `BackendDBPoolWaitHigh` -> `BackendDBPoolExhausted` | #expense-alerts |
 | [D08](db/D08-long-running-queries.md) | 6 x `SELECT SLEEP(120)` | `MySQLThreadsRunningHigh`, `MySQLLongRunningQuery` | #expense-alerts |
-| [D09](db/D09-slow-query-through-the-app.md) | `slow-query?seconds=2` x20 | `MySQLSlowQueryLogged` (+ `BackendDBTimeHigh`) | #expense-alerts |
+| [D09](db/D09-slow-query-through-the-app.md) | `slow-query?seconds=2` x150 (~5 min) | `BackendDBTimeHigh` (no slow-log entry: `SLEEP` examines 0 rows) | #expense-alerts |
 | [D10](db/D10-n-plus-one.md) | `n-plus-one?n=150` x20 | none at first | - |
 | [D11](db/D11-backend-cpu.md) | `cpu?ms=800` loop | `ContainerCPUThrottled` | #expense-alerts |
 | [D12](db/D12-big-response.md) | k6 `SCENARIO=export` from a laptop through the ALB: `GET /api/expenses/export` (50,000 rows, ~4.2 MB CSV) | none (download time is not an outage) | - |
@@ -273,7 +273,7 @@ behaves differently). The guide uses this table as the session plan.
 | D06 | pool exhaustion | ○ | ○ | ○ | ○ | BackendDBPoolExhausted, BackendDBPoolWaitHigh | #expense-alerts | expense | Expense / MySQL |
 | D07 | connection leak | ○ | ○ | ○ |  | BackendDBPoolWaitHigh -> BackendDBPoolExhausted | #expense-alerts | expense | Expense / MySQL |
 | D08 | long-running queries | ○ |  |  |  | MySQLThreadsRunningHigh, MySQLLongRunningQuery | #expense-alerts | expense | Expense / MySQL |
-| D09 | slow query via the app | ○ | ○ | ○ | ○ | MySQLSlowQueryLogged, BackendDBTimeHigh | #expense-alerts | expense | Expense / MySQL |
+| D09 | slow query via the app | ○ | ○ | ○ | ○ | BackendDBTimeHigh | #expense-alerts | expense | Request journey, Expense / MySQL |
 | D10 | N+1 queries | ○ | ○ | ○ |  | none at first | - | expense | Expense / MySQL |
 | D11 | backend CPU | ○ | ○ | ○ |  | ContainerCPUThrottled | #expense-alerts | expense | Request journey |
 | D12 | big response through the ALB (export) | ○ | ○ | ○ | ○ | - | - | expense | Request journey, k6 summary |

@@ -84,8 +84,11 @@ data:
     log_queries_not_using_indexes          = ON
     # at most 10 such entries per minute
     log_throttle_queries_not_using_indexes = 10
-    # tiny tables don't count (applies to the no-index entries too)
-    min_examined_row_limit                 = 100
+    # Statements that examine fewer rows are not logged at all (no-index AND slow ones). 1000, not 100:
+    # mysqld-exporter's own innodb_metrics query reads 314 rows without an index every scrape and
+    # filled the slow log (~210 entries/hour, MySQLSlowQueryLogged firing all the time). Dynamic:
+    # SET GLOBAL min_examined_row_limit = 1000 applies it without a restart.
+    min_examined_row_limit                 = 1000
     # ---- Error log: stays on stderr (container log). More detail for the drills.
     # 3 = errors, warnings and notes (e.g. "Access denied", aborted connections)
     log_error_verbosity                    = 3

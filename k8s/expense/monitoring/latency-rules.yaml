@@ -40,5 +40,5 @@ spec:
             summary: "MySQL spends {{ $value | humanizeDuration }} per statement (schema expense)"
             description: "The queries themselves got slow inside MySQL (not the network: compare DBNetworkGapHigh). Find the statement: Expense / MySQL -> Statements by server time; then the slow log (logql below) and EXPLAIN it in `drills/db/mysql-shell.sh`. Locks: `SELECT * FROM performance_schema.data_lock_waits;`"
             dashboard: /d/expense-journey
-            logql: '{namespace="expense", container="slow-log"} |= "Query_time"'
+            logql: '{namespace="expense", container="slow-log"} |= "Query_time" !~ "User@Host: exporter"'
             traceql: '{ resource.service.name = "expense-backend" && span.db.system.name = "mysql" && duration > 50ms }'

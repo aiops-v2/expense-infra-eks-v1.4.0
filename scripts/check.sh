@@ -395,6 +395,21 @@ check "logs: nginx -t of the frontend's default.conf (image's nginx + otel modul
 #                                     count_over_time(... [1m]) -> lokitool rules lint
 section "6. dashboard queries (promtool, lokitool)"
 check "dashboards: valid JSON" bash -c 'for f in k8s/*/dashboards/*.json; do jq empty "$f" || { echo "$f"; exit 1; }; done'
+# request-journey: every CloudWatch query carries this stack's ALB (and, for TargetResponseTime,
+# RequestCount and HTTPCode_Target_*, the frontend target group) LITERALLY: placeholders Terraform
+# fills in (k8s-expense.tf). No $variable in CloudWatch dimensions (it gave "no data" while the
+# same literal query worked in Explore), no CloudWatch query variable that picks an old ALB.
+check "request-journey: CloudWatch dimensions = Terraform values, TargetGroup on TG metrics" bash -c '
+  f=k8s/expense/dashboards/request-journey.json
+  grep -q __ALB_ARN_SUFFIX__ terraform/k8s-expense.tf && grep -q __FRONTEND_TG_ARN_SUFFIX__ terraform/k8s-expense.tf &&
+  jq -e "[.templating.list[] | select(.type==\"query\" and (.datasource.type? // \"\")==\"cloudwatch\")] | length == 0" "$f" >/dev/null &&
+  jq -e "[.panels[].targets[]? | select(.datasource.type==\"cloudwatch\")] as \$t
+         | (\$t | length) > 0
+           and (\$t | all(.namespace==\"AWS/ApplicationELB\" and .matchExact==true
+                          and .dimensions.LoadBalancer==[\"__ALB_ARN_SUFFIX__\"]
+                          and (.dimensions | tostring | contains(\"\$\") | not)))
+           and (\$t | map(select(.metricName | test(\"^(TargetResponseTime|RequestCount|HTTPCode_Target_)\")))
+                    | all(.dimensions.TargetGroup==[\"__FRONTEND_TG_ARN_SUFFIX__\"]))" "$f" >/dev/null'
 # dashboard_rules <prometheus|loki>: every target of that datasource type as a rule group
 dashboard_rules() {
   jq -s --arg ds "$1" '{groups: [{name: "dashboards", rules: (

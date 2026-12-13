@@ -258,8 +258,15 @@ resource "kubernetes_config_map_v1" "expense_dashboards" {
     }
   }
 
+  # request-journey.json reads CloudWatch for THIS stack's ALB and its frontend target group. The
+  # ids change on every apply and CloudWatch still lists the load balancers of earlier stacks, so the
+  # ids are written into every CloudWatch query here (literal dimension values, not $variables)
+  # instead of picked from a query.
   data = {
-    (each.value) = file("${local.k8s_dir}/expense/dashboards/${each.value}")
+    (each.value) = replace(replace(
+      file("${local.k8s_dir}/expense/dashboards/${each.value}"),
+      "__ALB_ARN_SUFFIX__", aws_lb.main.arn_suffix),
+    "__FRONTEND_TG_ARN_SUFFIX__", aws_lb_target_group.route["frontend"].arn_suffix)
   }
 
   depends_on = [helm_release.kps]

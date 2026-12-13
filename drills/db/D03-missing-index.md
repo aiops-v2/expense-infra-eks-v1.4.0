@@ -32,6 +32,13 @@ still needs it), reads all 300k rows of drill-user and sorts them. Note: the pag
 
 ## Explain
 
+**Why the slow log is quiet before the drill.** `log_queries_not_using_indexes` stays ON: a full table
+scan is worth seeing even when it is fast today. `min_examined_row_limit` is 1000 (mysql-config):
+mysqld-exporter's own `information_schema.innodb_metrics` query reads 314 rows without an index on
+every scrape and used to fill the slow log (~210 entries an hour, `MySQLSlowQueryLogged` always
+firing). The list query in this drill examines ~300k rows, far above the limit. The slow-log queries
+also drop `User@Host: exporter` lines, as a second guard.
+
 **The full loop**: alert -> dashboard -> exemplar -> trace -> slow log -> `EXPLAIN` -> fix. Confirm
 with `drills/db/mysql-shell.sh -e "EXPLAIN SELECT id FROM expenses WHERE user_id = <id> ORDER BY expense_date DESC, id DESC LIMIT 25"`
 (type `ref`, key idx_expenses_user, `Using filesort`). `DBNetworkGapHigh` does NOT fire: MySQL is slow, not the path.
