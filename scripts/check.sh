@@ -431,6 +431,12 @@ check "dashboards: every LogQL query parses (lokitool)" bash -c "
 
 # ---- 7. traces: Tempo ------------------------------------------------------------------
 section "7. traces (Tempo helm template)"
+# check-netem.sh reads the pod's own output with kubectl logs. kubectl debug with attach mixed API
+# warnings into that output, and every node came out UNKNOWN: it must not come back.
+check "traces: drills/traces/check-netem.sh: bash -n, shellcheck (if installed), no --attach" bash -c '
+  bash -n drills/traces/check-netem.sh || exit 1
+  if command -v shellcheck >/dev/null; then shellcheck drills/traces/check-netem.sh || exit 1; else echo "(shellcheck not installed: skipped)"; fi
+  ! grep -n -- "--attach" drills/traces/check-netem.sh'
 TEMPO_VERSION="$(tf_default tempo_chart_version)"
 TEMPO_RETENTION="$(tf_default tempo_retention_hours)"
 # Same template variable names as Loki's values (bucket, region, retention): own sample values.
