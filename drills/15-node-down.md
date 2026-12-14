@@ -1,6 +1,6 @@
 # Drill 15: a worker node dies
 
-The node group has 2 nodes (SPOT by default: this is what a SPOT reclaim looks like). Terminate
+The node group has 2 nodes (On-Demand by default; with `node_capacity_type = "SPOT"` this is what a Spot reclaim looks like). Terminate
 the one **not** running `mysql-0`, so the database keeps its EBS volume where it is.
 
 ```bash

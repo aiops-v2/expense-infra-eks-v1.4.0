@@ -5,6 +5,11 @@ domain_name         = "daws90s.shop"
 admin_principal_arn = "your_iam_admin_role"
 # admin_cidrs: left out = this machine's public IP /32 (detected on every plan)
 
+# Nodes: On-Demand by default. Spot is about 60 % cheaper per node but can be reclaimed mid-class
+# (README "Spot"). Uncomment one:
+# node_capacity_type = "ON_DEMAND"
+# node_capacity_type = "SPOT"
+
 # Workstation expense-ws (v1.2)
 
 # ---- Alerting (v1.3). Real secrets: this file is git-ignored, never commit it.

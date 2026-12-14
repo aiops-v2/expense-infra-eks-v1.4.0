@@ -62,9 +62,9 @@ variable "node_count" {
 }
 
 variable "node_capacity_type" {
-  description = "SPOT (cheap, can be reclaimed mid-class) or ON_DEMAND."
+  description = "ON_DEMAND (default) or SPOT. Spot is cheaper but AWS can reclaim a node mid-class (seen twice in 30 minutes): its pods move to the other node, stateful pods can stay Pending (their EBS volumes are zonal) and counters reset. README \"Spot\"."
   type        = string
-  default     = "SPOT"
+  default     = "ON_DEMAND"
 
   validation {
     condition     = contains(["SPOT", "ON_DEMAND"], var.node_capacity_type)

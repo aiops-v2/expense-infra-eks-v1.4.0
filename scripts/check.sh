@@ -679,5 +679,13 @@ check "drills: D20 file (Owner, Break, Watch, Explain, Discuss, Undo), in drills
 # T1: nginx names its span after the location: /api/ for every API call (seen live).
 check "drills: T1 names the nginx span /api/ (not /api/expenses)" bash -c '
   grep -q "nginx SERVER \`/api/\`" drills/traces/T1-first-trace.md && ! grep -n "nginx SERVER \`/api/expenses\`" drills/traces/T1-first-trace.md'
+# Nodes: On-Demand by default (Spot reclaims mid-class left stateful pods Pending: README "Spot").
+check "nodes: node_capacity_type default ON_DEMAND; tfvars example shows both values; README has the Spot recovery" bash -c '
+  d=$(awk "/variable \"node_capacity_type\"/ { f = 1 } f && \$1 == \"default\" { gsub(/\"/, \"\", \$3); print \$3; exit }" terraform/variables.tf)
+  echo "default: ${d:-?}"
+  [ "$d" = ON_DEMAND ] &&
+    grep -q "^# node_capacity_type = \"ON_DEMAND\"" terraform/terraform.tfvars.example &&
+    grep -q "^# node_capacity_type = \"SPOT\"" terraform/terraform.tfvars.example &&
+    grep -q "^### Spot" README.md && grep -q "scale statefulset tempo --replicas=0" README.md'
 
 summary

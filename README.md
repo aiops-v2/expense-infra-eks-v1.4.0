@@ -551,9 +551,37 @@ Drill leftovers are deleted with their namespaces. After the destroy: no EBS vol
 of the VPC, no Route 53 records `<host>.<domain>`, no `expense-loki-*`, `expense-tempo-*`, `expense-alb-logs-*`
 bucket left.
 
-Cost: about USD 0.31/hour while it runs (EKS control plane, NAT, nodes, ALB, workstation; S3 for logs and traces
-and the CloudWatch API calls of the dashboard are cents). Destroy after
-every class.
+Cost: about USD 0.36/hour while it runs with the default On-Demand nodes, about USD 0.31 with Spot (EKS control
+plane, NAT, nodes, ALB, workstation; S3 for logs and traces and the CloudWatch API calls of the dashboard are cents).
+Destroy after every class. The nodes (default `node_instance_type` t3.medium, 2 nodes, us-east-1, Linux; checked
+2026-12-14 with `aws pricing get-products` and `aws ec2 describe-spot-price-history`):
+
+| `node_capacity_type` | per node | 2 nodes |
+| --- | --- | --- |
+| `ON_DEMAND` (default) | USD 0.0416/hour | USD 0.083/hour |
+| `SPOT` | USD 0.016-0.020/hour (by zone; changes) | about USD 0.035/hour |
+
+### Spot
+
+`node_capacity_type = "SPOT"` saves about USD 0.05/hour, but AWS can take a Spot node back at two minutes' notice.
+Seen live: two reclaims in 30 minutes. The node group replaced each node, and meanwhile all app pods squeezed onto
+the remaining node (97 % of its memory requested), Tempo and Alertmanager stayed **Pending** (their EBS volumes are
+in the other zone: a volume can't move zones), Grafana logged everyone out, counters reset and caches were cold.
+Default is therefore `ON_DEMAND`.
+
+A StatefulSet pod Pending with `volume node affinity conflict`: give it a new, empty volume in a zone it can run in.
+For a Helm StatefulSet (`tempo`, `loki`):
+
+```bash
+kubectl -n monitoring scale statefulset tempo --replicas=0
+kubectl -n monitoring delete pvc <its PVC>        # kubectl -n monitoring get pvc: the one of the Pending pod
+kubectl -n monitoring scale statefulset tempo --replicas=1
+```
+
+Prometheus and Alertmanager belong to the Operator, which puts the replica count back: delete the PVC
+(`--wait=false`), then the Pending pod; the StatefulSet recreates both in a schedulable zone
+(`WaitForFirstConsumer`). Either way the data on the old volume is gone (traces, alert silences). **Never** do this
+for MySQL with data you need: there the fix is a node in the volume's zone.
 
 ## Layout
 
