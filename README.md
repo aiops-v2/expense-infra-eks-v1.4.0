@@ -429,8 +429,9 @@ The Jobs are generated from `monitoring/loadtest/expense-load.js`: after changin
 ### Where the time goes, from the client: `load/journey.js`
 
 Runs **outside** the cluster, through the ALB, once from the workstation (inside AWS) and once from a laptop (a real
-internet path). The server's time is the same in both; the difference is the network. Install k6 on the workstation
-(RHEL 9) from the k6 package repository:
+internet path). The server's time is the same in both; the difference is the network. The workstation userdata
+installs k6 (RHEL 9) from the k6 package repository (`ws-check` and `scripts/check.sh --live` show `k6 version`); by
+hand, the same commands:
 
 ```bash
 sudo dnf install -y https://dl.k6.io/rpm/repo.rpm

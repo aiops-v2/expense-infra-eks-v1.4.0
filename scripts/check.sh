@@ -275,6 +275,10 @@ if [ "$MODE" = --live ]; then
     fail "live: port-forward to svc/tempo (monitoring) on 127.0.0.1:13200"
   fi
 
+  section "workstation: k6 (load/journey.js, drills D12 and D20)"
+  # Installed by the workstation userdata (dnf, dl.k6.io); its ws-check also runs k6 version.
+  check "live: k6 is installed (k6 version)" k6 version
+
   section "app: /api/debug/ is blocked at nginx, through the ALB, in any letter case"
   # nginx's own 404 is an HTML page; a 404 from the backend would be JSON. Each must be nginx's.
   # Express matches routes in any letter case, so a case-sensitive nginx block would let
@@ -679,6 +683,10 @@ check "drills: D20 file (Owner, Break, Watch, Explain, Discuss, Undo), in drills
 # T1: nginx names its span after the location: /api/ for every API call (seen live).
 check "drills: T1 names the nginx span /api/ (not /api/expenses)" bash -c '
   grep -q "nginx SERVER \`/api/\`" drills/traces/T1-first-trace.md && ! grep -n "nginx SERVER \`/api/expenses\`" drills/traces/T1-first-trace.md'
+# The workstation installs k6 from dl.k6.io (README "Load test") and ws-check shows its version.
+check "workstation: userdata installs k6 (dnf, dl.k6.io repo.rpm) and ws-check runs k6 version" bash -c '
+  f=terraform/templates/workstation.sh.tftpl
+  grep -q "install -y https://dl.k6.io/rpm/repo.rpm" $f && grep -q "install -y k6\$" $f && grep -q "^run k6 version\$" $f'
 # Nodes: On-Demand by default (Spot reclaims mid-class left stateful pods Pending: README "Spot").
 check "nodes: node_capacity_type default ON_DEMAND; tfvars example shows both values; README has the Spot recovery" bash -c '
   d=$(awk "/variable \"node_capacity_type\"/ { f = 1 } f && \$1 == \"default\" { gsub(/\"/, \"\", \$3); print \$3; exit }" terraform/variables.tf)

@@ -233,6 +233,17 @@ else
   VALIDATE $? "installing yq $YQ_VERSION ($DIR)"
 fi
 
+# k6 (load/journey.js: the journey, drills D12 and D20), from the k6 package repository the way the
+# README ("Load test") documents it. repo.rpm adds dl.k6.io and its signing key, so dnf checks the
+# package signature. The current release: the script uses nothing version specific.
+if command -v k6 >/dev/null; then
+  SKIP "k6 already installed ($(k6 version 2>/dev/null | head -n1))"
+else
+  "$PKG" install -y https://dl.k6.io/rpm/repo.rpm &&
+    "$PKG" install -y k6
+  VALIDATE $? "installing k6 ($(k6 version 2>/dev/null | head -n1))"
+fi
+
 # ---- 8. kubeconfig for the login user ------------------------------------------
 # The access entry may take a moment to be usable: retry 10 x 15 s.
 for i in $(seq 1 10); do
@@ -295,6 +306,7 @@ run amtool --version
 run bash -c 'lokitool --help >/dev/null 2>&1'
 run alloy --version
 run yq --version
+run k6 version
 echo "---- aws sts get-caller-identity"
 ID=$(aws sts get-caller-identity --query Arn --output text) && echo "$ID"
 if echo "$ID" | grep -q "assumed-role/${role_name}/"; then
