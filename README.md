@@ -12,7 +12,7 @@ sidecars, kube-prometheus-stack + blackbox, pod-health alerts for every namespac
 and, new in v1.4.0, **traces** and **where the time of one request goes**:
 
 - the frontend's nginx **starts a trace** for every `/api/` request (image `eks-1.1.0`, `ngx_otel_module`), the backend
-  **continues it** with one child span per MySQL query (image `eks-1.2.0`, OpenTelemetry Node SDK),
+  **continues it** with one child span per MySQL query and one per password hash (image `eks-1.2.1`, OpenTelemetry Node SDK),
 - **Alloy** (the same DaemonSet) receives the spans over OTLP and sends them to **Tempo** (one pod, S3, 72 h),
 - Tempo's **metrics-generator** turns the spans into metrics (service graph, span metrics) in Prometheus,
 - **exemplars**: a dot on a latency panel opens the trace of that request; log line ↔ trace links both ways,
@@ -75,7 +75,7 @@ What the apply builds, in order (`terraform/k8s-platform.tf`, `terraform/logging
 | 2 | Secrets: `alertmanager-secrets` (monitoring), `alerting-secrets` (expense) from tfvars; `grafana-admin`; app Secrets | both |
 | 3 | `helm_release.kps`: kube-prometheus-stack 94.5.0 (values from `kps-values.yaml.tftpl`: Loki, Tempo and CloudWatch datasources, exemplar storage, remote-write receiver) | platform |
 | 4 | `helm_release.blackbox` 12.1.0; `helm_release.loki` (community chart 22.0.0, Loki 3.7.11); `helm_release.alloy` (chart 1.16.1, Alloy v1.22.1, + OTLP 4317/4318); `helm_release.tempo` (community chart 3.2.2, Tempo 3.1.2) | platform |
-| 5 | MySQL (+ `slow-log` sidecar, `mysql-config`) → backend `eks-1.2.0` → frontend `eks-1.1.0` (JSON access log, tracing) → PDBs → frontend TargetGroupBinding (each waits for its rollout) | expense |
+| 5 | MySQL (+ `slow-log` sidecar, `mysql-config`) → backend `eks-1.2.1` → frontend `eks-1.1.0` (JSON access log, tracing) → PDBs → frontend TargetGroupBinding (each waits for its rollout) | expense |
 | 6 | Pod-health, logging-pipeline, tracing-pipeline and latency-ownership rules, Loki/Alloy/Tempo ServiceMonitors, Grafana/Prometheus/Alertmanager TGBs; expense ServiceMonitors, ScrapeConfigs, rules, latency rules, **LogQL rules**, AlertmanagerConfig (with inhibit rules) | both |
 | 7 | Dashboards: folder **Platform** (Pod health, Nodes, Logging pipeline, Tracing pipeline), folder **Expense App** (3 + Expense / Logs, Expense / Request journey, Expense / MySQL) | both |
 

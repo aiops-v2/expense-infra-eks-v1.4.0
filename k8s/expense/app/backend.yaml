@@ -12,6 +12,9 @@
 # a request carries trace_id/span_id; the request line also has db_ms, db_wait_ms (pool wait) and
 # db_queries. /metrics (OpenMetrics) carries exemplars: trace ids on the latency buckets. Responses
 # carry Server-Timing (dbwait, db, app) for DevTools.
+# Since image eks-1.2.1: manual spans password.hash (sign-up) and password.verify (sign-in) around
+# bcrypt, which auto-instrumentation doesn't know: its time was a gap in the trace (drill D20).
+# The tag below must match the last backend row of monitoring/versions.md (scripts/check.sh).
 
 # Two ports: http (the API, used by nginx) and metrics (Prometheus, separate server).
 # Port NAME "metrics": the ServiceMonitor backend finds it by this name.
@@ -56,7 +59,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: joindevops/expense-backend:eks-1.2.0
+          image: joindevops/expense-backend:eks-1.2.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -69,7 +72,7 @@ spec:
             - name: METRICS_PORT
               value: "9101"
             - name: APP_REF          # the deployed ref: expense_backend_build_info, `version` in every log line
-              value: "eks-1.2.0"
+              value: "eks-1.2.1"
             - name: LOG_LEVEL        # info: no debug lines in the cluster (Alloy drops them anyway)
               value: "info"
             - name: DB_HOST          # the headless Service in mysql.yaml
@@ -105,7 +108,7 @@ spec:
             - name: OTEL_LOGS_EXPORTER            # logs stay JSON on stdout (pino -> Alloy -> Loki)
               value: none
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: "deployment.environment=lab,service.version=eks-1.2.0,service.namespace=expense"
+              value: "deployment.environment=lab,service.version=eks-1.2.1,service.namespace=expense"
             # From Secret mysql-credentials. The backend exits at start if one is
             # missing, or if JWT_SECRET is shorter than 32 characters (DEBUG_TOKEN: 8, when a
             # debug switch is on).

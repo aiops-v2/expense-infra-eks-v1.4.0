@@ -20,9 +20,10 @@
 #                             really runs (Secret alertmanager-kps-alertmanager-generated), the Loki
 #                             ruler has loaded the expense log rules (one fetch, port-forward to
 #                             svc/loki), Tempo has no expense-frontend traces for /api/health/ in the
-#                             last 5 min (port-forward to svc/tempo), and the backend's debug routes
-#                             are a 404 from nginx through the ALB in any letter case; needs kubectl
-#                             access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
+#                             last 5 min (port-forward to svc/tempo), one throw-away sign-up through the
+#                             ALB shows up in Tempo as a password.hash span, and the backend's debug
+#                             routes are a 404 from nginx through the ALB in any letter case; needs
+#                             kubectl access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
 #
 # Needs promtool, amtool, lokitool, alloy, yq, jq, helm, curl (the workstation userdata installs them);
 # kubectl for --live. The inhibition test runs the alertmanager binary that comes with amtool
@@ -199,6 +200,31 @@ tempo_health_traces() {
   [ "$n" = 0 ]
 }
 
+# signup_traced <tempo url> <domain>: one sign-up through the ALB as a throw-away user
+# check-<random>@lab.local (nothing is deleted: it is one more row in users), then Tempo must have
+# a password.hash span of expense-backend in the last 5 min (backend image eks-1.2.1). Spans reach
+# Tempo through Alloy's batch in a few seconds: up to 30 s of retries.
+signup_traced() {
+  local t="$1" domain="$2" user code now n i
+  user="check-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$user@lab.local\",\"password\":\"$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')\",\"displayName\":\"$user\"}" \
+    "https://expense.$domain/api/auth/signup")
+  echo "POST /api/auth/signup as $user@lab.local: HTTP $code"
+  [ "$code" = 201 ] || return 1
+  for i in $(seq 1 10); do
+    now=$(date +%s)
+    n=$(curl -s --max-time 10 -G "$t/api/search" \
+      --data-urlencode 'q={ resource.service.name = "expense-backend" && name = "password.hash" }' \
+      --data-urlencode limit=20 --data-urlencode "start=$((now - 300))" --data-urlencode "end=$now" |
+      jq '.traces // [] | length')
+    [ "${n:-0}" -gt 0 ] 2>/dev/null && { echo "traces with a password.hash span in the last 5 min: $n (after $((i * 3)) s)"; return 0; }
+    sleep 3
+  done
+  echo "no password.hash span in Tempo after 30 s: is the backend image eks-1.2.1? (kubectl -n expense get deploy backend -o wide)"
+  return 1
+}
+
 # ================================================================== --live
 if [ "$MODE" = --live ]; then
   section "routes: the generated config in the cluster"
@@ -237,6 +263,12 @@ if [ "$MODE" = --live ]; then
   # http.target / url.path / http.route preferred), not assumed.
   if port_forward tempo 13200 3200; then
     check "live: no expense-frontend traces for /api/health/ in the last 5 min (TraceQL on Tempo)" tempo_health_traces http://127.0.0.1:13200
+    # eks-1.2.1: bcrypt has its own span (password.hash), not a gap inside the request handler.
+    if [ -n "${DOMAIN:-}" ]; then
+      check "live: a sign-up through the ALB -> password.hash span of expense-backend in Tempo (eks-1.2.1)" signup_traced http://127.0.0.1:13200 "$DOMAIN"
+    else
+      fail "live: password.hash in Tempo: DOMAIN is not set (source /etc/profile.d/expense.sh)"
+    fi
   else
     fail "live: port-forward to svc/tempo (monitoring) on 127.0.0.1:13200"
   fi
@@ -519,6 +551,16 @@ check "traces: drills/traces/check-netem.sh: bash -n, shellcheck (if installed),
   bash -n drills/traces/check-netem.sh || exit 1
   if command -v shellcheck >/dev/null; then shellcheck drills/traces/check-netem.sh || exit 1; else echo "(shellcheck not installed: skipped)"; fi
   ! grep -n -- "--attach" drills/traces/check-netem.sh'
+# The backend image tag is written in three places of backend.yaml (image, APP_REF, service.version)
+# and documented in monitoring/versions.md (the last "Backend image" row): all four must agree.
+check "traces: backend image tag = APP_REF = service.version = last backend row of monitoring/versions.md" bash -c '
+  f=k8s/expense/app/backend.yaml
+  img=$(yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[] | select(.name == \"backend\") | .image" $f | sed "s/.*://")
+  ref=$(yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[] | select(.name == \"backend\") | .env[] | select(.name == \"APP_REF\") | .value" $f)
+  ver=$(yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[] | select(.name == \"backend\") | .env[] | select(.name == \"OTEL_RESOURCE_ATTRIBUTES\") | .value" $f | tr , "\n" | sed -n "s/^service.version=//p")
+  doc=$(grep -o "^| Backend image .joindevops/expense-backend:[^\`]*" monitoring/versions.md | tail -n1 | sed "s/.*://")
+  echo "image $img, APP_REF $ref, service.version $ver, versions.md $doc"
+  [ -n "$img" ] && [ "$img" = "$ref" ] && [ "$img" = "$ver" ] && [ "$img" = "$doc" ]'
 TEMPO_VERSION="$(tf_default tempo_chart_version)"
 TEMPO_RETENTION="$(tf_default tempo_retention_hours)"
 # Same template variable names as Loki's values (bucket, region, retention): own sample values.
