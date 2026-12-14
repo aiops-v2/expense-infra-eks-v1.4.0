@@ -1,4 +1,4 @@
-// k6: where does the time of one request go, as the CLIENT sees it? (drills T9, D12)
+// k6: where does the time of one request go, as the CLIENT sees it? (drills T9, D12, D20)
 //
 // Run it twice and compare: from the workstation (inside AWS, next to the ALB) and from a laptop
 // (a real internet path). The server's own time is the same in both; the difference is network.
@@ -12,6 +12,10 @@
 // hashes queue on Node's one JavaScript thread (drill D20), and the expense requests behind them
 // waited too (seen live: p99 ~900 ms for the first minutes). Now every measured request is an
 // expense request, and server_app_ms / server_db_ms / internet_and_alb_ms cover only those.
+// Scenario signup-burst (drill D20): N VUs (default 5; 1 = the baseline) sign up ONCE each, all at the
+// same instant, then stop. Prints each sign-up's duration and X-Request-ID:
+//   k6 run -e DOMAIN=<domain> -e SCENARIO=signup-burst -e N=1 load/journey.js
+//   k6 run -e DOMAIN=<domain> -e SCENARIO=signup-burst -e N=5 load/journey.js
 // Scenario export (drill D12), from a LAPTOP through the ALB like a real user:
 //   k6 run -e DOMAIN=<domain> -e SCENARIO=export [-e FORMAT=json] load/journey.js
 // 1 VU, 2 minutes: signs in as drill-user@lab.local (drills/db/seed.yaml, lab password; override with
@@ -27,6 +31,7 @@
 //   http_req_waiting         first byte: ALB + nginx + backend + DB (+ one network round trip)
 //   http_req_receiving       downloading the body (network: big responses, D12)
 //   export_body_kb           size of each export body (scenario export only)
+//   signup_ms                each sign-up's total time (scenario signup-burst only)
 // And from the response header Server-Timing (backend image eks-1.2.0 and later):
 //   server_app_ms            backend total (Server-Timing app)
 //   server_db_ms             mysql2 client time (Server-Timing db)
@@ -45,11 +50,17 @@ if (!BASE_URL) {
   throw new Error('set DOMAIN (https://expense.<domain>) or BASE_URL');
 }
 
+// D20: how many sign-ups start at the same instant (1 = baseline)
+const N = Number(__ENV.N || 5);
+if (!Number.isInteger(N) || N < 1 || N > 20) throw new Error('N must be an integer from 1 to 20');
+
 const scenarios = {
   // 5 VUs x ~1 request/s for 3 minutes
   journey: { executor: 'constant-vus', vus: 5, duration: '3m' },
   // D12: 1 VU downloading the drill user's export (~4.2 MB CSV / ~12 MB JSON), 2 minutes
   export: { executor: 'constant-vus', vus: 1, duration: '2m' },
+  // D20: N VUs, one iteration each. k6 starts every VU of the scenario together: N simultaneous sign-ups.
+  'signup-burst': { executor: 'per-vu-iterations', vus: N, iterations: 1, maxDuration: '1m' },
 };
 if (!scenarios[SCENARIO]) {
   throw new Error(`unknown SCENARIO "${SCENARIO}"; use one of ${Object.keys(scenarios).join(', ')}`);
@@ -69,6 +80,7 @@ const serverDb = new Trend('server_db_ms', true);
 const serverDbWait = new Trend('server_dbwait_ms', true);
 const outside = new Trend('internet_and_alb_ms', true);
 const exportBody = new Trend('export_body_kb');
+const signupMs = new Trend('signup_ms', true);
 
 const FORMAT = __ENV.FORMAT || 'csv';
 if (!['csv', 'json'].includes(FORMAT)) throw new Error('FORMAT must be csv or json');
@@ -108,7 +120,7 @@ function keepSession(res) {
   http.cookieJar().set(BASE_URL, 'expense_token', cookie.value, { path: '/' });
 }
 
-// One new <prefix>-*@lab.local account; returns the response (cookie expense_token).
+// One new k6-journey-*@lab.local (or k6-burst-*) account; returns the response (cookie expense_token).
 function signUpRequest(prefix, n) {
   const id = `${n}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const secret = `k6-${Math.random().toString(36).slice(2)}-${Date.now()}`; // throwaway, never stored
@@ -192,7 +204,21 @@ function exportAll() {
   sleep(2);
 }
 
+// D20: one sign-up per VU, all VUs at once. The duration is the client's (through the ALB); the
+// X-Request-ID finds the request in Loki and its trace (password.hash) in Tempo.
+function signupBurst() {
+  const res = signUpRequest('k6-burst', exec.vu.idInTest);
+  check(res, { 'signup 201': (r) => r.status === 201 });
+  signupMs.add(res.timings.duration);
+  const app = serverTiming(res).app;
+  console.log(
+    `signup ${exec.vu.idInTest}/${N}: ${res.status} in ${res.timings.duration.toFixed(0)} ms` +
+      ` (backend ${app === undefined ? '?' : app.toFixed(0)} ms) X-Request-ID ${res.headers['X-Request-Id'] || '-'}`,
+  );
+}
+
 export default function (data) {
   if (SCENARIO === 'export') exportAll();
+  else if (SCENARIO === 'signup-burst') signupBurst();
   else journey(data);
 }

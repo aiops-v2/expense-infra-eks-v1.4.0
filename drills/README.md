@@ -9,7 +9,7 @@ the **right channel** (the namespace's owner), and it resolves after the undo.
 - Drills 01-12 run in namespace `expense` (owner: expense team → `#expense-alerts`).
   13-14 create namespaces **without** an owner → `#platform-alerts`. 15 kills a node.
   L1-L9 (`drills/logs/`) are about logs: see "Logs" below. T1-T10 (`drills/traces/`) about traces
-  and latency, D01-D19 (`drills/db/`) about the database: see "Traces" and "Database" below, and the
+  and latency, D01-D20 (`drills/db/`) about the database: see "Traces" and "Database" below, and the
   integrated matrix at the end.
 - Every object has the label `drill: "true"`, a name `drill-<nn>-<name>` and small requests,
   so the cleanup below finds them all.
@@ -150,7 +150,7 @@ service graph), **Platform / Tracing pipeline**, **Explore → Tempo**. In Loki 
 
 ## Database (drills/db/)
 
-Nineteen drills about MySQL and the backend's connection pool. Every file: **Break**, **Watch** (panel,
+Twenty drills about MySQL and the backend's connection pool. Every file: **Break**, **Watch** (panel,
 query, alert, channel), **Explain**, **Undo**, **Owner**. Helpers in `drills/db/`:
 
 | Helper | What |
@@ -188,6 +188,7 @@ Before a drill: `drills/db/restore-mysql.sh save` and `drills/db/reset-slow-log.
 | [D17](db/D17-app-errors.md) | `error` x50 | `BackendErrorLogsHigh` / burn rate; no DB alert | #expense-alerts |
 | [D18](db/D18-wrong-app-password.md) | wrong `DB_PASSWORD` + restart | `PodNotReady`, `MySQLAuthFailures` | #expense-alerts |
 | [D19](db/D19-game-day.md) | `gameday.sh`: one of D01 D03 D04 D06 D07 D09 D10 D13 D15 T4 T6 at random | whatever fires | - |
+| [D20](db/D20-signup-burst.md) | k6 `SCENARIO=signup-burst`: N=1, then N=5 sign-ups at the same instant (bcrypt on one thread) | none (MySQL is fine) | - |
 
 Inhibition (expense AlertmanagerConfig): while `MySQLDown` or `MySQLRestarted` fires, the backend's
 follow-on alerts, `FrontendServing5xx`, `ProbeFailed` and `PodNotReady` in namespace expense are not
@@ -284,6 +285,7 @@ behaves differently). The guide uses this table as the session plan.
 | D17 | app errors, DB fine | ○ | ○ | ○ |  | BackendErrorLogsHigh, burn rate | #expense-alerts | expense | Expense / Logs, SLO |
 | D18 | wrong DB password in the app | ○ | ○ |  |  | PodNotReady, MySQLAuthFailures | #expense-alerts | expense | Pod health, Expense / MySQL |
 | D19 | game day | ○ | ○ | ○ | ○ | whatever fires | - | the evidence decides | all |
+| D20 | CPU-heavy work on one thread (sign-up burst) | ○ | ○ | ○ | ○ | none | - | expense | Request journey, Pod health, Explore (Tempo) |
 
 ### How to investigate
 

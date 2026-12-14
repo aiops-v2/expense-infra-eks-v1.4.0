@@ -590,7 +590,7 @@ k6_inspect() {
   command -v k6 >/dev/null || { echo "(k6 not installed: skipped; the workstation userdata installs it)"; return 0; }
   k6 inspect -e DOMAIN=example.com -e SCENARIO="$1" load/journey.js | jq -e --arg s "$1" '.scenarios | has($s)' >/dev/null
 }
-for sc in journey export; do
+for sc in journey export signup-burst; do
   check "load: k6 inspect load/journey.js -e SCENARIO=$sc" k6_inspect "$sc"
 done
 # The journey's accounts are made in setup(), before the measured run: five sign-ups at the same
@@ -600,5 +600,21 @@ check "load: journey.js signs up in setup(), not in the measured iterations; rec
   grep -q "^export function setup()" $f &&
     ! awk "/^function journey\(/,/^}/" $f | grep -q "signUp" &&
     [ "$(grep -c "^  record(res);" $f)" = 2 ]'
+check "load: k6 rejects SCENARIO=signup-burst -e N=0 (N must be 1-20)" bash -c '
+  command -v k6 >/dev/null || { echo "(k6 not installed: skipped)"; exit 0; }
+  ! k6 inspect -e DOMAIN=example.com -e SCENARIO=signup-burst -e N=0 load/journey.js >/dev/null 2>&1'
+# D20: the drill file has the sections of the other DB drills and is in both tables of drills/README.md,
+# but not in the game-day pool (gameday.sh).
+check "drills: D20 file (Owner, Break, Watch, Explain, Discuss, Undo), in drills/README.md (DB table + matrix), not in gameday.sh" bash -c '
+  f=drills/db/D20-signup-burst.md
+  for h in "^\*\*Owner:\*\* expense" "^## Break" "^## Watch" "^## Explain" "^## Discuss" "^## Undo" "SCENARIO=signup-burst -e N=1" "SCENARIO=signup-burst -e N=5"; do
+    grep -qE -- "$h" $f || { echo "$f: missing $h"; exit 1; }
+  done
+  grep -q "^| \[D20\](db/D20-signup-burst.md) |" drills/README.md || { echo "D20 not in the DB table"; exit 1; }
+  grep -q "^| D20 | " drills/README.md || { echo "D20 not in the matrix"; exit 1; }
+  ! grep -n "D20" drills/db/gameday.sh'
+# T1: nginx names its span after the location: /api/ for every API call (seen live).
+check "drills: T1 names the nginx span /api/ (not /api/expenses)" bash -c '
+  grep -q "nginx SERVER \`/api/\`" drills/traces/T1-first-trace.md && ! grep -n "nginx SERVER \`/api/expenses\`" drills/traces/T1-first-trace.md'
 
 summary

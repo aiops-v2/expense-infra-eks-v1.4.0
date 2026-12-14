@@ -393,10 +393,10 @@ failed Job, pending PVC, CPU throttling, memory near limit, unowned namespace, c
 the logs, Loki down, formats, follow one request; 10 trace drills T1–T10 in `drills/traces/`: first trace, follow one
 request, broken propagation, network delay to the DB and to the backend (`netem.sh`; pre-check every node with
 `check-netem.sh`), slow DB server, sampling, Tempo
-down, internet vs cluster, keep-alive; 19 database drills D01–D19 in `drills/db/`: connections, auth failures,
+down, internet vs cluster, keep-alive; 20 database drills D01–D20 in `drills/db/`: connections, auth failures,
 missing index, lock waits, deadlock, pool exhaustion and leak, long queries, N+1, CPU, big response (the export
 through the ALB), buffer pool,
-restart, unreachable DB, disk filling, app errors, wrong password, and a game day). `drills/README.md` has the
+restart, unreachable DB, disk filling, app errors, wrong password, a game day, and a sign-up burst). `drills/README.md` has the
 **integrated drill matrix**: for every drill, which metrics, logs, traces, exemplars and alerts show it, and the
 order to investigate.
 
@@ -450,6 +450,10 @@ Scenario `export` (drill D12): `k6 run -e DOMAIN="$DOMAIN" -e SCENARIO=export [-
 laptop. 1 VU signs in as the seeded `drill-user@lab.local` (`drills/db/seed.yaml`) and downloads
 `GET /api/expenses/export` (50,000 rows: ~4.2 MB CSV, ~12 MB JSON) for 2 minutes; `export_body_kb` shows the size.
 `http_req_receiving` against `server_app_ms` is the point.
+
+Scenario `signup-burst` (drill D20): `k6 run -e DOMAIN="$DOMAIN" -e SCENARIO=signup-burst -e N=5 load/journey.js`.
+N VUs (default 5, `N=1` for the baseline) sign up once each, all at the same instant; one line per sign-up with its
+duration, the backend's time and its `X-Request-ID`.
 
 ## Changing something
 
@@ -555,7 +559,7 @@ k8s/platform/     namespaces, Grafana login, kps / blackbox / Loki / Alloy / Tem
 k8s/expense/      app (MySQL + slow-log sidecar + config, backend, frontend, PDBs, TGB, lab Secrets), monitoring
                   (ServiceMonitors, ScrapeConfigs, rules, latency rules, LogQL rules, AlertmanagerConfig),
                   dashboards, k6 load test Jobs
-drills/           15 failure drills + drills/logs/ L1-L9 + drills/traces/ T1-T10 + drills/db/ D01-D19 (by hand,
+drills/           15 failure drills + drills/logs/ L1-L9 + drills/traces/ T1-T10 + drills/db/ D01-D20 (by hand,
                   kubectl); README.md has the integrated drill matrix
 load/             journey.js: k6 from outside the cluster, per-phase and Server-Timing trends
 docs/             athena-alb.sql: optional Athena table over the ALB access logs + example queries
