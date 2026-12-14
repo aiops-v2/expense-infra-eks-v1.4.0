@@ -96,7 +96,7 @@
         "type": "datasource",
         "uid": "-- Mixed --"
       },
-      "description": "Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). RULE: all sources must count the same requests, or their difference means nothing. nginx: /api/ lines without /api/health/*, /api/debug/* and the blackbox probe (the backend's histogram skips the same). Backend: route=~/api/.* (matched routes; health excluded). ALB: the target group expense-frontend-api (TargetGroup dimension, Match exact), which a listener rule fills with /api/* requests only (CloudWatch has no path filter; the frontend target group also counts pages and static files). It still counts /api/health/ (the blackbox probe) and /api/debug/, which nginx's averages leave out: a few requests per 5 minutes. Check 'Requests in the window' before trusting an average. Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime. A segment below 0 is shown as 0: look at Sources and Requests in the window.",
+      "description": "Averages only subtract if they count the same requests. A segment shows a number only when the request counts of its sources agree within 10 % over the same 5 minutes and none is under 30 (the counts of 'Requests in the window', same queries and filters): nginx /api lines, backend histogram and backend log lines for every segment from nginx to MySQL; ALB /api and nginx /api for ALB -> nginx. Otherwise it shows 'not enough matching requests'. Seen live: ALB 43 (all paths), nginx 7, backend histogram 2 (new pods after a node replacement), log lines 7 gave 'backend code' -5.1 ms and 'ALB -> nginx' -13 ms. Run load/journey.js for a few minutes. Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). RULE: all sources must count the same requests, or their difference means nothing. nginx: /api/ lines without /api/health/*, /api/debug/* and the blackbox probe (the backend's histogram skips the same). Backend: route=~/api/.* (matched routes; health excluded). ALB: the target group expense-frontend-api (TargetGroup dimension, Match exact), which a listener rule fills with /api/* requests only (CloudWatch has no path filter; the frontend target group also counts pages and static files). It still counts /api/health/ (the blackbox probe) and /api/debug/, which nginx's averages leave out: a few requests per 5 minutes. Check 'Requests in the window' before trusting an average. Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime. A segment below 0 is shown as 0: look at Sources and Requests in the window.",
       "gridPos": {
         "x": 0,
         "y": 1,
@@ -208,6 +208,67 @@
             "uid": "prometheus"
           },
           "refId": "MYS",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "cloudwatch"
+          },
+          "queryMode": "Metrics",
+          "namespace": "AWS/ApplicationELB",
+          "metricName": "RequestCount",
+          "dimensions": {
+            "LoadBalancer": [
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_API_TG_ARN_SUFFIX__"
+            ]
+          },
+          "statistic": "Sum",
+          "period": "60",
+          "region": "default",
+          "matchExact": true,
+          "metricQueryType": 0,
+          "metricEditorMode": 0,
+          "id": "",
+          "expression": "",
+          "label": "ALB /api requests / min",
+          "refId": "CALBAPI",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({namespace=\"expense\", container=\"frontend\"} | json | __error__=\"\" | uri=~\"/api/.*\" | uri!~\"(?i)/api/(health|debug)(/.*)?\" | user_agent!~\"(?i).*blackbox[ -]exporter.*\" [5m]))",
+          "legendFormat": "nginx /api lines",
+          "queryType": "range",
+          "refId": "CNGX",
+          "hide": true
+        },
+        {
+          "expr": "sum(increase(http_request_duration_seconds_count{job=\"backend\", namespace=\"expense\", route=~\"/api/.*\", route!~\"/api/health.*\"}[5m]))",
+          "legendFormat": "backend requests",
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "CBE",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({namespace=\"expense\", container=\"backend\"} | json | __error__=\"\" | route=~\"/api/.*\" [5m]))",
+          "legendFormat": "backend lines",
+          "queryType": "range",
+          "refId": "CBEL",
           "hide": true
         },
         {
@@ -327,9 +388,105 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
+          "refId": "rCALBAPI",
+          "type": "reduce",
+          "expression": "$CALBAPI",
+          "reducer": "mean",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCNGX",
+          "type": "reduce",
+          "expression": "$CNGX",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCBE",
+          "type": "reduce",
+          "expression": "$CBE",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCBEL",
+          "type": "reduce",
+          "expression": "$CBEL",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "OK",
+          "type": "math",
+          "expression": "(abs($rCNGX - $rCBE) <= 0.05 * ($rCNGX + $rCBE + abs($rCNGX - $rCBE))) && (abs($rCNGX - $rCBEL) <= 0.05 * ($rCNGX + $rCBEL + abs($rCNGX - $rCBEL))) && (abs($rCBE - $rCBEL) <= 0.05 * ($rCBE + $rCBEL + abs($rCBE - $rCBEL))) && ($rCNGX >= 30) && ($rCBE >= 30) && ($rCBEL >= 30)",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "OK_ALB",
+          "type": "math",
+          "expression": "(abs(($rCALBAPI * 5) - $rCNGX) <= 0.05 * (($rCALBAPI * 5) + $rCNGX + abs(($rCALBAPI * 5) - $rCNGX))) && (($rCALBAPI * 5) >= 30) && ($rCNGX >= 30)",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "GATE",
+          "type": "math",
+          "expression": "$OK / $OK",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "GATE_ALB",
+          "type": "math",
+          "expression": "$OK_ALB / $OK_ALB",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
           "refId": "S1_ALB_NGINX",
           "type": "math",
-          "expression": "($rALB * 1000) - $rNGX"
+          "expression": "(($rALB * 1000) - $rNGX) * $GATE_ALB"
         },
         {
           "datasource": {
@@ -338,7 +495,7 @@
           },
           "refId": "S2_NGINX",
           "type": "math",
-          "expression": "$rNGX - $rUPS"
+          "expression": "($rNGX - $rUPS) * $GATE"
         },
         {
           "datasource": {
@@ -347,7 +504,7 @@
           },
           "refId": "S3_NGINX_BACKEND",
           "type": "math",
-          "expression": "$rUPS - $rBE"
+          "expression": "($rUPS - $rBE) * $GATE"
         },
         {
           "datasource": {
@@ -356,7 +513,7 @@
           },
           "refId": "S4_BACKEND",
           "type": "math",
-          "expression": "$rBE - $rWAIT - $rDB"
+          "expression": "($rBE - $rWAIT - $rDB) * $GATE"
         },
         {
           "datasource": {
@@ -365,7 +522,7 @@
           },
           "refId": "S5_POOL",
           "type": "math",
-          "expression": "$rWAIT"
+          "expression": "($rWAIT) * $GATE"
         },
         {
           "datasource": {
@@ -374,7 +531,7 @@
           },
           "refId": "S6_BACKEND_MYSQL",
           "type": "math",
-          "expression": "$rDB - ($rMYS * $rQPR)"
+          "expression": "($rDB - ($rMYS * $rQPR)) * $GATE"
         },
         {
           "datasource": {
@@ -383,7 +540,7 @@
           },
           "refId": "S7_MYSQL",
           "type": "math",
-          "expression": "$rMYS * $rQPR"
+          "expression": "($rMYS * $rQPR) * $GATE"
         }
       ],
       "fieldConfig": {
@@ -402,7 +559,19 @@
                 "value": null
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "not enough matching requests",
+                  "index": 0
+                }
+              }
+            }
+          ]
         },
         "overrides": [
           {

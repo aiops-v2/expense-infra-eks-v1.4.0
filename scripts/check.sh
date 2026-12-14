@@ -555,6 +555,40 @@ check "alb: target group expense-frontend-api: path rule /api/* ahead of the hos
     { echo "frontend_tgb must depend on the LB controller and the path_route target group"; exit 1; }
   grep -q "patch targetgroupbinding frontend-api" README.md || { echo "README: finalizer fallback for frontend-api"; exit 1; }
   grep -q "^target group  *{f\[16\]}" scripts/alb-request.sh || { echo "alb-request.sh does not print the target group"; exit 1; }'
+# Segments: a number only when the sources count the same requests. Each segment S* is multiplied by a
+# gate, $GATE (nginx, backend histogram and backend log counts within 10 %, each >= 30) or, for
+# ALB -> nginx, $GATE_ALB (ALB /api vs nginx /api); a gate is $OK / $OK: 1, or NaN (0/0) when the
+# counts disagree, shown as "not enough matching requests" (value mapping null+nan). Grafana's math
+# expressions: every $ref must be a query of the panel, parentheses balanced, only + - * / and the
+# comparisons, && ||, numbers and abs().
+check "request-journey: every segment is gated by matching request counts; the expressions parse" bash -c '
+  f=k8s/expense/dashboards/request-journey.json
+  jq -r ".panels[] | select(.title == \"Segments of one average /api/ request (ms)\") | . as \$p | [.targets[].refId] as \$ids
+    | .targets[] | select(.datasource.type == \"__expr__\") | [.refId, .type, (.expression // \"\"), (\$ids | join(\" \"))] | @tsv" $f >"$1"
+  [ -s "$1" ] || { echo "no expressions"; exit 1; }
+  bad=0
+  while IFS=$(printf "\t") read -r ref typ ex ids; do
+    for r in $(grep -oE "\\\$[A-Za-z0-9_]+" <<<"$ex" | tr -d "$"); do
+      grep -qw -- "$r" <<<"$ids" || { echo "$ref: unknown query \$$r"; bad=1; }
+    done
+    [ "$typ" = math ] || continue
+    rest=$(sed -E "s/\\\$[A-Za-z0-9_]+//g; s/abs\(/(/g; s/[0-9.]+//g; s/(<=|>=|==|!=|&&|\|\|)//g; s/[-+*\/<>() ]//g" <<<"$ex")
+    [ -z "$rest" ] || { echo "$ref: unexpected \"$rest\" in: $ex"; bad=1; }
+    o=$(tr -cd "(" <<<"$ex" | wc -c); c=$(tr -cd ")" <<<"$ex" | wc -c)
+    [ "$o" = "$c" ] || { echo "$ref: parentheses ( $o ) $c"; bad=1; }
+    case "$ref" in
+      S1_*) [[ "$ex" == *") * \$GATE_ALB" ]] || { echo "$ref: not multiplied by \$GATE_ALB"; bad=1; } ;;
+      S[0-9]_*) [[ "$ex" == *") * \$GATE" ]] || { echo "$ref: not multiplied by \$GATE"; bad=1; } ;;
+      GATE) [ "$ex" = "\$OK / \$OK" ] || { echo "GATE must be \$OK / \$OK"; bad=1; } ;;
+      GATE_ALB) [ "$ex" = "\$OK_ALB / \$OK_ALB" ] || { echo "GATE_ALB must be \$OK_ALB / \$OK_ALB"; bad=1; } ;;
+    esac
+  done <"$1"
+  [ "$(grep -c "^S[0-9]_" "$1")" = 7 ] || { echo "expected 7 segments S1..S7"; bad=1; }
+  grep -q "^OK	math	.*\$rCNGX.*\$rCBE.*\$rCBEL.*>= 30" "$1" || { echo "OK: nginx, histogram, log counts and >= 30"; bad=1; }
+  grep -q "^OK_ALB	math	.*\$rCALBAPI.*\$rCNGX.*>= 30" "$1" || { echo "OK_ALB: ALB /api vs nginx and >= 30"; bad=1; }
+  jq -e ".panels[] | select(.title == \"Segments of one average /api/ request (ms)\") | (.fieldConfig.defaults.mappings[0].options | .match == \"null+nan\" and .result.text == \"not enough matching requests\") and (.description | startswith(\"Averages only subtract if they count the same requests\"))" $f >/dev/null ||
+    { echo "value mapping null+nan -> not enough matching requests, or the description rule, missing"; bad=1; }
+  exit $bad' _ "$WORK/segments-expr.tsv"
 # dashboard_rules <prometheus|loki>: every target of that datasource type as a rule group
 dashboard_rules() {
   jq -s --arg ds "$1" '{groups: [{name: "dashboards", rules: (

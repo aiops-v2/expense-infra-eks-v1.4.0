@@ -346,7 +346,10 @@ All sources count the same requests: `/api/` only, without `/api/health/*`, `/ap
 CloudWatch has no path filter, so the ALB has a second target group for the app host's `/api/*`,
 `expense-frontend-api` (listener rule ahead of the host rule; TargetGroupBinding `frontend-api` on the same frontend
 Service): the ALB source of the segments is that group, not the frontend group with its pages and static files.
-"Requests in the window" shows how many requests each average is built from (ALB `/api` next to ALB all paths). The
+"Requests in the window" shows how many requests each average is built from (ALB `/api` next to ALB all paths).
+Averages only subtract if they count the same requests: a segment shows a number only while the counts of its sources
+agree within 10 % and none is under 30, otherwise "not enough matching requests" (seen live: ALB 43, nginx 7, backend
+histogram 2 gave negative segments). The
 CloudWatch dimensions LoadBalancer and TargetGroup are written into every CloudWatch query by Terraform (outputs
 `alb_arn_suffix`, `frontend_tg_arn_suffix`, `frontend_api_tg_arn_suffix`), as literal values, not dashboard
 variables.
