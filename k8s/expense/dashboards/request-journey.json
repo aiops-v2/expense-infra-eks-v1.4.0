@@ -96,7 +96,7 @@
         "type": "datasource",
         "uid": "-- Mixed --"
       },
-      "description": "Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). RULE: all sources must count the same requests, or their difference means nothing. nginx: /api/ lines without /api/health/*, /api/debug/* and the blackbox probe (the backend's histogram skips the same). Backend: route=~/api/.* (matched routes; health excluded). ALB: the frontend target group only (TargetGroup dimension, Match exact), but CloudWatch cannot filter by path, so it also counts page and static-file requests and the blackbox probe: ALB -> nginx is only meaningful while /api/ traffic dominates (load/journey.js). Check 'Requests in the window' before trusting an average. Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime. A segment below 0 is shown as 0: look at Sources and Requests in the window.",
+      "description": "Averages over the last 5 minutes, only /api/ requests. Rule: subtract per request (one trace, one log line) or subtract AVERAGES (sum/count); never subtract percentiles. Subtract durations, never start times across pods (clock skew). Inside the VPC a network hop costs 0.1-2 ms; small negatives at ms resolution are normal. ALB numbers come from CloudWatch (1-minute periods, a few minutes late). RULE: all sources must count the same requests, or their difference means nothing. nginx: /api/ lines without /api/health/*, /api/debug/* and the blackbox probe (the backend's histogram skips the same). Backend: route=~/api/.* (matched routes; health excluded). ALB: the target group expense-frontend-api (TargetGroup dimension, Match exact), which a listener rule fills with /api/* requests only (CloudWatch has no path filter; the frontend target group also counts pages and static files). It still counts /api/health/ (the blackbox probe) and /api/debug/, which nginx's averages leave out: a few requests per 5 minutes. Check 'Requests in the window' before trusting an average. Segments: ALB->nginx = ALB TargetResponseTime - nginx request_time; nginx = request_time - upstream_response_time; nginx->backend = upstream_response_time - backend time; backend code = backend - pool wait - DB time; backend->MySQL = DB time - MySQL server time; MySQL = server time per statement x statements per request. Order = the path of the request; together they add up to the ALB's TargetResponseTime. A segment below 0 is shown as 0: look at Sources and Requests in the window.",
       "gridPos": {
         "x": 0,
         "y": 1,
@@ -118,7 +118,7 @@
               "__ALB_ARN_SUFFIX__"
             ],
             "TargetGroup": [
-              "__FRONTEND_TG_ARN_SUFFIX__"
+              "__FRONTEND_API_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Average",
@@ -129,7 +129,7 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "ALB target time",
+          "label": "ALB target time (/api)",
           "refId": "ALB",
           "hide": true
         },
@@ -514,7 +514,7 @@
         "type": "datasource",
         "uid": "-- Mixed --"
       },
-      "description": "The raw averages the segments are built from, in ms. ALB: CloudWatch TargetResponseTime of the frontend target group (seconds x 1000); nginx: its JSON access log; backend: http_request_duration_seconds (sum/count); pool wait and DB time: the backend's log line (db_wait_ms, db_ms per request); MySQL: performance_schema server time per statement. Queries per request = db_queries in the backend's line. RULE: all sources must count the same requests (see Requests in the window).",
+      "description": "The raw averages the segments are built from, in ms. ALB: CloudWatch TargetResponseTime of the target group expense-frontend-api (the listener rule for /api/* only; seconds x 1000); nginx: its JSON access log; backend: http_request_duration_seconds (sum/count); pool wait and DB time: the backend's log line (db_wait_ms, db_ms per request); MySQL: performance_schema server time per statement. Queries per request = db_queries in the backend's line. RULE: all sources must count the same requests (see Requests in the window).",
       "gridPos": {
         "x": 12,
         "y": 1,
@@ -536,7 +536,7 @@
               "__ALB_ARN_SUFFIX__"
             ],
             "TargetGroup": [
-              "__FRONTEND_TG_ARN_SUFFIX__"
+              "__FRONTEND_API_TG_ARN_SUFFIX__"
             ]
           },
           "statistic": "Average",
@@ -547,7 +547,7 @@
           "metricEditorMode": 0,
           "id": "",
           "expression": "",
-          "label": "ALB target time",
+          "label": "ALB target time (/api)",
           "refId": "ALB",
           "hide": true
         },
@@ -943,7 +943,7 @@
         "type": "datasource",
         "uid": "-- Mixed --"
       },
-      "description": "How many requests each average above is built from, with the same filters. Red: fewer than 30 requests in 5 minutes, so an average is a few requests, not a trend (run load/journey.js). The nginx, backend histogram and backend log counts should be close: if not, the sources are not counting the same requests and the segments are wrong. ALB = mean RequestCount per minute x 5 for the frontend target group; it also counts pages, static files and the blackbox probe (CloudWatch has no path filter), so it is at least the nginx /api count.",
+      "description": "How many requests each average above is built from, with the same filters. Red: fewer than 30 requests in 5 minutes, so an average is a few requests, not a trend (run load/journey.js). The nginx, backend histogram and backend log counts should be close: if not, the sources are not counting the same requests and the segments are wrong. ALB = mean RequestCount per minute x 5. ALB /api: the target group expense-frontend-api (listener rule /api/*): it should be close to nginx /api (plus the blackbox probe of /api/health/ and any /api/debug/ call). ALB all paths: the frontend target group, which also counts pages and static files.",
       "gridPos": {
         "x": 12,
         "y": 7,
@@ -978,6 +978,34 @@
           "expression": "",
           "label": "ALB requests / min",
           "refId": "CALB",
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "cloudwatch"
+          },
+          "queryMode": "Metrics",
+          "namespace": "AWS/ApplicationELB",
+          "metricName": "RequestCount",
+          "dimensions": {
+            "LoadBalancer": [
+              "__ALB_ARN_SUFFIX__"
+            ],
+            "TargetGroup": [
+              "__FRONTEND_API_TG_ARN_SUFFIX__"
+            ]
+          },
+          "statistic": "Sum",
+          "period": "60",
+          "region": "default",
+          "matchExact": true,
+          "metricQueryType": 0,
+          "metricEditorMode": 0,
+          "id": "",
+          "expression": "",
+          "label": "ALB /api requests / min",
+          "refId": "CALBAPI",
           "hide": true
         },
         {
@@ -1021,6 +1049,20 @@
           "refId": "rCALB",
           "type": "reduce",
           "expression": "$CALB",
+          "reducer": "mean",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "hide": true
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "refId": "rCALBAPI",
+          "type": "reduce",
+          "expression": "$CALBAPI",
           "reducer": "mean",
           "settings": {
             "mode": "dropNN"
@@ -1083,6 +1125,15 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
+          "refId": "N1B_ALB_API",
+          "type": "math",
+          "expression": "$rCALBAPI * 5"
+        },
+        {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
           "refId": "N2_NGX",
           "type": "math",
           "expression": "$rCNGX"
@@ -1133,7 +1184,19 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "ALB (frontend TG, all paths)"
+                "value": "ALB all paths (frontend TG)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "N1B_ALB_API"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "ALB /api (frontend-api TG)"
               }
             ]
           },

@@ -70,12 +70,12 @@ What the apply builds, in order (`terraform/k8s-platform.tf`, `terraform/logging
 
 | Step | What | Owner |
 | --- | --- | --- |
-| 0 | VPC, EKS, ALB + 4 target groups, ACM, Route 53, LB controller, EBS CSI + `gp3`, metrics-server, workstation; S3 buckets `expense-loki-…`, `expense-tempo-…`, `expense-alb-logs-<account>-<region>` (ALB access logs, 7 days); IAM roles + Pod Identity for Loki, Tempo and Grafana (CloudWatch read only) | platform |
+| 0 | VPC, EKS, ALB + 5 target groups (one of them `expense-frontend-api`: `/api/*` of the app host), ACM, Route 53, LB controller, EBS CSI + `gp3`, metrics-server, workstation; S3 buckets `expense-loki-…`, `expense-tempo-…`, `expense-alb-logs-<account>-<region>` (ALB access logs, 7 days); IAM roles + Pod Identity for Loki, Tempo and Grafana (CloudWatch read only) | platform |
 | 1 | Namespaces `monitoring` (`team: platform`), `expense` (`team: expense`); label `team: platform` on `kube-system` | platform |
 | 2 | Secrets: `alertmanager-secrets` (monitoring), `alerting-secrets` (expense) from tfvars; `grafana-admin`; app Secrets | both |
 | 3 | `helm_release.kps`: kube-prometheus-stack 94.5.0 (values from `kps-values.yaml.tftpl`: Loki, Tempo and CloudWatch datasources, exemplar storage, remote-write receiver) | platform |
 | 4 | `helm_release.blackbox` 12.1.0; `helm_release.loki` (community chart 22.0.0, Loki 3.7.11); `helm_release.alloy` (chart 1.16.1, Alloy v1.22.1, + OTLP 4317/4318); `helm_release.tempo` (community chart 3.2.2, Tempo 3.1.2) | platform |
-| 5 | MySQL (+ `slow-log` sidecar, `mysql-config`) → backend `eks-1.2.1` → frontend `eks-1.1.0` (JSON access log, tracing) → PDBs → frontend TargetGroupBinding (each waits for its rollout) | expense |
+| 5 | MySQL (+ `slow-log` sidecar, `mysql-config`) → backend `eks-1.2.1` → frontend `eks-1.1.0` (JSON access log, tracing) → PDBs → frontend TargetGroupBindings `frontend` and `frontend-api` (each waits for its rollout) | expense |
 | 6 | Pod-health, logging-pipeline, tracing-pipeline and latency-ownership rules, Loki/Alloy/Tempo ServiceMonitors, Grafana/Prometheus/Alertmanager TGBs; expense ServiceMonitors, ScrapeConfigs, rules, latency rules, **LogQL rules**, AlertmanagerConfig (with inhibit rules) | both |
 | 7 | Dashboards: folder **Platform** (Pod health, Nodes, Logging pipeline, Tracing pipeline), folder **Expense App** (3 + Expense / Logs, Expense / Request journey, Expense / MySQL) | both |
 
@@ -342,11 +342,14 @@ Where each number comes from:
 
 The dashboard **Expense / Request journey** puts the averages side by side (one bar per segment), with the CloudWatch
 ALB numbers, exemplars, span metrics and the service graph.
-All sources count the same requests: `/api/` only, without `/api/health/*`, `/api/debug/*` and the blackbox probe
-(CloudWatch has no path filter: the ALB numbers are the frontend target group's, pages and static files included).
-"Requests in the window" shows how many requests each average is built from. The CloudWatch dimensions
-LoadBalancer and TargetGroup are written into every CloudWatch query by Terraform (outputs `alb_arn_suffix`,
-`frontend_tg_arn_suffix`), as literal values, not dashboard variables.
+All sources count the same requests: `/api/` only, without `/api/health/*`, `/api/debug/*` and the blackbox probe.
+CloudWatch has no path filter, so the ALB has a second target group for the app host's `/api/*`,
+`expense-frontend-api` (listener rule ahead of the host rule; TargetGroupBinding `frontend-api` on the same frontend
+Service): the ALB source of the segments is that group, not the frontend group with its pages and static files.
+"Requests in the window" shows how many requests each average is built from (ALB `/api` next to ALB all paths). The
+CloudWatch dimensions LoadBalancer and TargetGroup are written into every CloudWatch query by Terraform (outputs
+`alb_arn_suffix`, `frontend_tg_arn_suffix`, `frontend_api_tg_arn_suffix`), as literal values, not dashboard
+variables.
 
 ## Database observability
 
@@ -527,13 +530,14 @@ controller, workstation → cluster. The Loki, Tempo and ALB-logs buckets are em
 MySQL, Prometheus, Alertmanager, Loki and Tempo PVCs are deleted with their StatefulSets.
 
 **If the destroy stops on a TargetGroupBinding** (`timeout while waiting for resource to be gone` after 5 minutes, on
-`kubectl_manifest.frontend_tgb` or `platform_tgbs`): its finalizer is waiting for the LB controller. Terraform keeps
+`kubectl_manifest.frontend_tgb` (bindings `frontend` and `frontend-api`) or `platform_tgbs`): its finalizer is waiting for the LB controller. Terraform keeps
 the workstation until every namespace is gone, so from the workstation:
 
 ```bash
 kubectl -n kube-system logs deploy/aws-load-balancer-controller --tail=100     # why: save this, report it
 kubectl get targetgroupbindings -A
 kubectl -n expense patch targetgroupbinding frontend --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl -n expense patch targetgroupbinding frontend-api --type=merge -p '{"metadata":{"finalizers":null}}'
 # (namespace monitoring: grafana, prometheus, alertmanager the same way)
 ```
 

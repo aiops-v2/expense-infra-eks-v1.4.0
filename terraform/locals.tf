@@ -32,6 +32,16 @@ locals {
     alertmanager = { host = var.hostnames.alertmanager, port = 9093, health = "/-/healthy", restricted = true, priority = 40 }
   }
 
+  # Path rules inside a route's host: listener rules with the host AND a path, in their own target
+  # group. The ALB evaluates the LOWEST priority number first, so each must be below its host rule's.
+  # frontend-api: the same nginx pods (TargetGroupBinding frontend-api) in a second target group, so
+  # CloudWatch's TargetResponseTime and RequestCount per target group give the ALB's time of the /api/
+  # requests only. The frontend group also counts every static file (index.html, JS, CSS), and the
+  # Request journey subtracted an average over a different set of requests.
+  path_routes = {
+    frontend-api = { route = "frontend", paths = ["/api/*"], priority = 5 }
+  }
+
   fqdns = { for k, r in local.routes : k => "${r.host}.${var.domain_name}" }
 
   # Both SGs a pod ENI can carry (see alb.tf).

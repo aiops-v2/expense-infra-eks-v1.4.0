@@ -22,3 +22,25 @@ spec:
     port: 80
   targetGroupName: expense-frontend
   targetType: ip
+---
+# The SAME frontend Service in a second target group, expense-frontend-api: the ALB sends
+# https://<app host>/api/* there (listener rule priority 5, ahead of the host rule; alb.tf,
+# local.path_routes), so CloudWatch has the ALB's time and request count of /api/ requests alone.
+# ARN: terraform output frontend_api_tg_arn
+#   arn:aws:elasticloadbalancing:<region>:<account>:targetgroup/expense-frontend-api/<id>
+# (a new id on every apply: hence targetGroupName, as above). Destroyed with the binding above,
+# before the LB controller and the target groups (kubectl_manifest.frontend_tgb, k8s-expense.tf).
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: frontend-api
+  namespace: expense
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/part-of: expense
+spec:
+  serviceRef:
+    name: frontend
+    port: 80
+  targetGroupName: expense-frontend-api
+  targetType: ip

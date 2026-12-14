@@ -19,7 +19,9 @@
 # "Access log entries" for Application Load Balancers:
 #   1 type  2 time  3 elb  4 client:port  5 target:port  6 request_processing_time
 #   7 target_processing_time  8 response_processing_time  9 elb_status_code  10 target_status_code
-#   11 received_bytes  12 sent_bytes  13 "request"  14 "user_agent"  ...  18 "trace_id"
+#   11 received_bytes  12 sent_bytes  13 "request"  14 "user_agent"  ...  17 target_group_arn
+#   18 "trace_id". Target group: expense-frontend-api for https://expense.<domain>/api/*,
+#   expense-frontend for the app's other paths (pages, static files).
 # -1 in a time field = the ALB couldn't reach a target, or the target closed the connection.
 #
 # Bucket: <project>-alb-logs-<account>-<region> (terraform output alb_logs_bucket); override with
@@ -138,6 +140,7 @@ time                      {f[1]}
 client -> target          {f[3]} -> {f[4]}
 request                   {f[12]}
 ALB status / target       {f[8]} / {f[9]}
+target group              {f[16]}
 bytes received / sent     {f[10]} / {f[11]}   (from the client / to the client)
 trace_id                  {f[17]}
 

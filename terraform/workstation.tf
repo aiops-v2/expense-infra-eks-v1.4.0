@@ -170,6 +170,7 @@ resource "aws_instance" "workstation" {
     alloy_version        = var.alloy_version
     domain               = var.domain_name
     tg_frontend          = aws_lb_target_group.route["frontend"].arn
+    tg_frontend_api      = aws_lb_target_group.path_route["frontend-api"].arn
     tg_grafana           = aws_lb_target_group.route["grafana"].arn
     tg_prometheus        = aws_lb_target_group.route["prometheus"].arn
     tg_alertmanager      = aws_lb_target_group.route["alertmanager"].arn

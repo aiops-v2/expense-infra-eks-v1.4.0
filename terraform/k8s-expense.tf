@@ -141,6 +141,7 @@ resource "kubectl_manifest" "frontend_tgb" {
     aws_eks_pod_identity_association.lb_controller,
     aws_iam_role_policy_attachment.lb_controller,
     aws_lb_target_group.route,
+    aws_lb_target_group.path_route, # frontend-api
   ]
 }
 
@@ -258,15 +259,17 @@ resource "kubernetes_config_map_v1" "expense_dashboards" {
     }
   }
 
-  # request-journey.json reads CloudWatch for THIS stack's ALB and its frontend target group. The
-  # ids change on every apply and CloudWatch still lists the load balancers of earlier stacks, so the
-  # ids are written into every CloudWatch query here (literal dimension values, not $variables)
-  # instead of picked from a query.
+  # request-journey.json reads CloudWatch for THIS stack's ALB and its two frontend target groups
+  # (expense-frontend: all paths; expense-frontend-api: /api/* only). The ids change on every apply
+  # and CloudWatch still lists the load balancers of earlier stacks, so the ids are written into
+  # every CloudWatch query here (literal dimension values, not $variables) instead of picked from a
+  # query.
   data = {
-    (each.value) = replace(replace(
+    (each.value) = replace(replace(replace(
       file("${local.k8s_dir}/expense/dashboards/${each.value}"),
       "__ALB_ARN_SUFFIX__", aws_lb.main.arn_suffix),
-    "__FRONTEND_TG_ARN_SUFFIX__", aws_lb_target_group.route["frontend"].arn_suffix)
+      "__FRONTEND_TG_ARN_SUFFIX__", aws_lb_target_group.route["frontend"].arn_suffix),
+    "__FRONTEND_API_TG_ARN_SUFFIX__", aws_lb_target_group.path_route["frontend-api"].arn_suffix)
   }
 
   depends_on = [helm_release.kps]

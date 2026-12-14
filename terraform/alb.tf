@@ -163,6 +163,66 @@ resource "aws_lb_listener_rule" "route" {
   }
 }
 
+# ---- Path rules: a second target group for some paths of a host (local.path_routes) ----------
+# Same port and health check as the route's own group; the pods are the same (a second
+# TargetGroupBinding on the same Service). /api/health/ and /api/debug/ also go this way: the same
+# nginx answers (debug: nginx's 404, scripts/check.sh --live).
+
+resource "aws_lb_target_group" "path_route" {
+  for_each = local.path_routes
+
+  name                 = "${var.project}-${each.key}" # <= 32 chars
+  target_type          = "ip"
+  protocol             = "HTTP"
+  port                 = local.routes[each.value.route].port
+  vpc_id               = module.vpc.vpc_id
+  deregistration_delay = 30
+
+  health_check {
+    path                = local.routes[each.value.route].health
+    matcher             = "200"
+    interval            = 15
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+  }
+
+  tags = { Name = "${var.project}-${each.key}", Tier = "frontend" }
+}
+
+resource "aws_lb_listener_rule" "path_route" {
+  for_each = local.path_routes
+
+  listener_arn = aws_lb_listener.https.arn
+  priority     = each.value.priority # below the host rule's: checked first
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.path_route[each.key].arn
+  }
+
+  condition {
+    host_header {
+      values = [local.fqdns[each.value.route]]
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = each.value.paths
+    }
+  }
+
+  dynamic "condition" {
+    for_each = local.routes[each.value.route].restricted ? [1] : []
+
+    content {
+      source_ip {
+        values = local.admin_cidrs
+      }
+    }
+  }
+}
+
 # ---- ALB access logs (enable_alb_access_logs, default true since v1.4.0) --------------------
 # The ALB's own view of every request, NOT shipped to Loki: a managed service logs differently from
 # a pod. The ALB writes gzip files into S3 about every 5 MINUTES, one space-separated line per request

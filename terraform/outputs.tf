@@ -130,3 +130,13 @@ output "frontend_tg_arn_suffix" {
   description = "The frontend target group's CloudWatch dimension TargetGroup (targetgroup/<name>/<id>): written into the Request journey dashboard's CloudWatch queries by Terraform."
   value       = aws_lb_target_group.route["frontend"].arn_suffix
 }
+
+output "frontend_api_tg_arn" {
+  description = "Target group expense-frontend-api (https://<app host>/api/* only; TargetGroupBinding frontend-api). In the ALB access log lines of /api/ requests (scripts/alb-request.sh)."
+  value       = aws_lb_target_group.path_route["frontend-api"].arn
+}
+
+output "frontend_api_tg_arn_suffix" {
+  description = "CloudWatch dimension TargetGroup of expense-frontend-api: the Request journey's ALB /api source and the ALB -> nginx segment."
+  value       = aws_lb_target_group.path_route["frontend-api"].arn_suffix
+}

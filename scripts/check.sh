@@ -512,12 +512,13 @@ check "logs: nginx location /api/health/ has otel_trace off, proxies to backend_
 section "6. dashboard queries (promtool, lokitool)"
 check "dashboards: valid JSON" bash -c 'for f in k8s/*/dashboards/*.json; do jq empty "$f" || { echo "$f"; exit 1; }; done'
 # request-journey: every CloudWatch query carries this stack's ALB (and, for TargetResponseTime,
-# RequestCount and HTTPCode_Target_*, the frontend target group) LITERALLY: placeholders Terraform
-# fills in (k8s-expense.tf). No $variable in CloudWatch dimensions (it gave "no data" while the
-# same literal query worked in Explore), no CloudWatch query variable that picks an old ALB.
+# RequestCount and HTTPCode_Target_*, one of the two frontend target groups) LITERALLY: placeholders
+# Terraform fills in (k8s-expense.tf). No $variable in CloudWatch dimensions (it gave "no data" while
+# the same literal query worked in Explore), no CloudWatch query variable that picks an old ALB.
 check "request-journey: CloudWatch dimensions = Terraform values, TargetGroup on TG metrics" bash -c '
   f=k8s/expense/dashboards/request-journey.json
   grep -q __ALB_ARN_SUFFIX__ terraform/k8s-expense.tf && grep -q __FRONTEND_TG_ARN_SUFFIX__ terraform/k8s-expense.tf &&
+  grep -q __FRONTEND_API_TG_ARN_SUFFIX__ terraform/k8s-expense.tf &&
   jq -e "[.templating.list[] | select(.type==\"query\" and (.datasource.type? // \"\")==\"cloudwatch\")] | length == 0" "$f" >/dev/null &&
   jq -e "[.panels[].targets[]? | select(.datasource.type==\"cloudwatch\")] as \$t
          | (\$t | length) > 0
@@ -525,7 +526,35 @@ check "request-journey: CloudWatch dimensions = Terraform values, TargetGroup on
                           and .dimensions.LoadBalancer==[\"__ALB_ARN_SUFFIX__\"]
                           and (.dimensions | tostring | contains(\"\$\") | not)))
            and (\$t | map(select(.metricName | test(\"^(TargetResponseTime|RequestCount|HTTPCode_Target_)\")))
-                    | all(.dimensions.TargetGroup==[\"__FRONTEND_TG_ARN_SUFFIX__\"]))" "$f" >/dev/null'
+                    | all(.dimensions.TargetGroup==[\"__FRONTEND_TG_ARN_SUFFIX__\"] or .dimensions.TargetGroup==[\"__FRONTEND_API_TG_ARN_SUFFIX__\"]))" "$f" >/dev/null'
+# The ALB source of the segments is the /api/* target group (the frontend group also counts pages
+# and static files); "Requests in the window" shows both groups' counts.
+check "request-journey: segments and Sources use the /api target group; Requests shows ALB /api and ALB all paths" bash -c '
+  f=k8s/expense/dashboards/request-journey.json
+  for t in "Segments of one average /api/ request (ms)" "Sources (avg ms, last 5m)"; do
+    jq -e --arg t "$t" "[.panels[] | select(.title == \$t) | .targets[] | select(.refId == \"ALB\") | .dimensions.TargetGroup[0]] == [\"__FRONTEND_API_TG_ARN_SUFFIX__\"]" $f >/dev/null ||
+      { echo "$t: ALB not on the /api target group"; exit 1; }
+  done
+  jq -e "[.panels[] | select(.title == \"Requests in the window (per 5 min)\") | .targets[] | select(.metricName == \"RequestCount\") | .dimensions.TargetGroup[0]] | sort == [\"__FRONTEND_API_TG_ARN_SUFFIX__\", \"__FRONTEND_TG_ARN_SUFFIX__\"]" $f >/dev/null'
+# The /api/* target group: a listener rule with host AND path, checked before the host rule (lower
+# priority number), the same port and health check as the frontend group; a second TargetGroupBinding
+# on the same Service; destroyed before the LB controller (frontend_tgb depends_on); the README's
+# finalizer fallback names it; alb-request.sh prints the target group of the line.
+check "alb: target group expense-frontend-api: path rule /api/* ahead of the host rule, TGB frontend-api, destroy order" bash -c '
+  fp=$(sed -n "s/^ *frontend-api *= *{ *route *= *\"frontend\", *paths *= *\[\"\/api\/\*\"\], *priority *= *\([0-9]*\) *}.*/\1/p" terraform/locals.tf)
+  hp=$(sed -n "s/^ *frontend *= *{.*priority *= *\([0-9]*\) *}.*/\1/p" terraform/locals.tf)
+  echo "path rule priority ${fp:-?}, host rule priority ${hp:-?}"
+  [ -n "$fp" ] && [ -n "$hp" ] && [ "$fp" -lt "$hp" ] || exit 1
+  grep -q "resource \"aws_lb_target_group\" \"path_route\"" terraform/alb.tf && grep -q "path_pattern" terraform/alb.tf &&
+    grep -q "port *= local.routes\[each.value.route\].port" terraform/alb.tf &&
+    grep -q "path *= local.routes\[each.value.route\].health" terraform/alb.tf || { echo "alb.tf: path_route group/rule"; exit 1; }
+  [ "$(yq ea "[select(.kind == \"TargetGroupBinding\") | .metadata.name + \">\" + .spec.targetGroupName + \">\" + .spec.serviceRef.name] | join(\",\")" k8s/expense/app/targetgroupbinding.yaml)" = "frontend>expense-frontend>frontend,frontend-api>expense-frontend-api>frontend" ] ||
+    { echo "targetgroupbinding.yaml: expected frontend and frontend-api on Service frontend"; exit 1; }
+  awk "/resource \"kubectl_manifest\" \"frontend_tgb\"/,/^}/" terraform/k8s-expense.tf | grep -q "aws_lb_target_group.path_route" &&
+    awk "/resource \"kubectl_manifest\" \"frontend_tgb\"/,/^}/" terraform/k8s-expense.tf | grep -q "helm_release.lb_controller" ||
+    { echo "frontend_tgb must depend on the LB controller and the path_route target group"; exit 1; }
+  grep -q "patch targetgroupbinding frontend-api" README.md || { echo "README: finalizer fallback for frontend-api"; exit 1; }
+  grep -q "^target group  *{f\[16\]}" scripts/alb-request.sh || { echo "alb-request.sh does not print the target group"; exit 1; }'
 # dashboard_rules <prometheus|loki>: every target of that datasource type as a rule group
 dashboard_rules() {
   jq -s --arg ds "$1" '{groups: [{name: "dashboards", rules: (
