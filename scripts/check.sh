@@ -16,6 +16,8 @@
 #                               6. dashboards  every query parses: PromQL with promtool, LogQL with lokitool
 #                               7. traces      Tempo helm template with the rendered values (S3, Pod Identity,
 #                                              retention, metrics-generator -> Prometheus)
+#                               8. load, drills k6 inspect of load/journey.js per scenario (if k6 is installed),
+#                                              sign-ups in setup(), the drill files
 #   scripts/check.sh --live   the six route tests and the inhibition test against the config Alertmanager
 #                             really runs (Secret alertmanager-kps-alertmanager-generated), the Loki
 #                             ruler has loaded the expense log rules (one fetch, port-forward to
@@ -25,7 +27,7 @@
 #                             routes are a 404 from nginx through the ALB in any letter case; needs
 #                             kubectl access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
 #
-# Needs promtool, amtool, lokitool, alloy, yq, jq, helm, curl (the workstation userdata installs them);
+# Needs promtool, amtool, lokitool, alloy, yq, jq, helm, curl, k6 (the workstation userdata installs them);
 # kubectl for --live. The inhibition test runs the alertmanager binary that comes with amtool
 # (/opt/alertmanager/alertmanager on the workstation) on 127.0.0.1:19093 for a few seconds.
 # nginx -t runs the frontend image with docker or podman if there is one
@@ -580,5 +582,23 @@ fi
 if [ -s "$WORK/alloy.yaml" ]; then
   expect_in "$WORK/alloy.yaml" "traces: Service alloy has OTLP 4317/4318 and internalTrafficPolicy Local (spans stay on the node)" 'select(.kind == "Service" and .metadata.name == "alloy") | ([.spec.ports[] | select(.port == 4317 or .port == 4318) | .name] | join(",")) + " " + .spec.internalTrafficPolicy' "otlp-grpc,otlp-http Local"
 fi
+
+# ---- 8. load test and drill files ------------------------------------------------------------
+section "8. load test (k6) and drill files"
+# k6_inspect <scenario>: the script parses and k6 builds that scenario (k6 inspect runs the init code)
+k6_inspect() {
+  command -v k6 >/dev/null || { echo "(k6 not installed: skipped; the workstation userdata installs it)"; return 0; }
+  k6 inspect -e DOMAIN=example.com -e SCENARIO="$1" load/journey.js | jq -e --arg s "$1" '.scenarios | has($s)' >/dev/null
+}
+for sc in journey export; do
+  check "load: k6 inspect load/journey.js -e SCENARIO=$sc" k6_inspect "$sc"
+done
+# The journey's accounts are made in setup(), before the measured run: five sign-ups at the same
+# instant made the first minutes' averages and p99 about bcrypt, not about the expense requests.
+check "load: journey.js signs up in setup(), not in the measured iterations; record() only for expense requests" bash -c '
+  f=load/journey.js
+  grep -q "^export function setup()" $f &&
+    ! awk "/^function journey\(/,/^}/" $f | grep -q "signUp" &&
+    [ "$(grep -c "^  record(res);" $f)" = 2 ]'
 
 summary

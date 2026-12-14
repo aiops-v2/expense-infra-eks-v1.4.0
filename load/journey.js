@@ -5,8 +5,13 @@
 //
 //   k6 run -e DOMAIN=<domain> --summary-trend-stats "avg,p(50),p(95),p(99)" load/journey.js
 //
-// Scenario journey (default): 5 VUs, ~1 request/s each, 3 minutes. Each VU signs up once (its own
-// k6-journey-*@lab.local account), then alternates GET /api/expenses and a valid POST /api/expenses.
+// Scenario journey (default): 5 VUs, ~1 request/s each, 3 minutes. Each VU gets its own
+// k6-journey-*@lab.local account, then alternates GET /api/expenses and a valid POST /api/expenses.
+// The accounts are made in setup(), one after the other, BEFORE the measured run starts: when each VU
+// signed up in its first iteration, five sign-ups hit the backend at the same instant; their bcrypt
+// hashes queue on Node's one JavaScript thread (drill D20), and the expense requests behind them
+// waited too (seen live: p99 ~900 ms for the first minutes). Now every measured request is an
+// expense request, and server_app_ms / server_db_ms / internet_and_alb_ms cover only those.
 // Scenario export (drill D12), from a LAPTOP through the ALB like a real user:
 //   k6 run -e DOMAIN=<domain> -e SCENARIO=export [-e FORMAT=json] load/journey.js
 // 1 VU, 2 minutes: signs in as drill-user@lab.local (drills/db/seed.yaml, lab password; override with
@@ -22,7 +27,7 @@
 //   http_req_waiting         first byte: ALB + nginx + backend + DB (+ one network round trip)
 //   http_req_receiving       downloading the body (network: big responses, D12)
 //   export_body_kb           size of each export body (scenario export only)
-// And from the response header Server-Timing (backend image eks-1.2.0):
+// And from the response header Server-Timing (backend image eks-1.2.0 and later):
 //   server_app_ms            backend total (Server-Timing app)
 //   server_db_ms             mysql2 client time (Server-Timing db)
 //   server_dbwait_ms         pool wait (Server-Timing dbwait)
@@ -103,23 +108,42 @@ function keepSession(res) {
   http.cookieJar().set(BASE_URL, 'expense_token', cookie.value, { path: '/' });
 }
 
-function signUp() {
-  const id = `${exec.vu.idInTest}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+// One new <prefix>-*@lab.local account; returns the response (cookie expense_token).
+function signUpRequest(prefix, n) {
+  const id = `${n}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const secret = `k6-${Math.random().toString(36).slice(2)}-${Date.now()}`; // throwaway, never stored
-  const res = http.post(
+  return http.post(
     `${BASE_URL}/api/auth/signup`,
-    JSON.stringify({ email: `k6-journey-${id}@lab.local`, password: secret, displayName: `k6 journey ${exec.vu.idInTest}` }),
+    JSON.stringify({ email: `${prefix}-${id}@lab.local`, password: secret, displayName: `${prefix} ${n}` }),
     { headers: JSON_HEADERS, tags: { name: 'POST /api/auth/signup' } },
   );
-  if (!check(res, { 'signup 201': (r) => r.status === 201 })) fail(`signup failed: ${res.status} ${res.body}`);
-  keepSession(res);
-  const cats = http.get(`${BASE_URL}/api/categories`, { tags: { name: 'GET /api/categories' } });
-  categoryIds = (cats.json('items') || []).map((c) => c.id);
-  if (categoryIds.length === 0) fail('no categories returned');
 }
 
-function journey() {
-  if (categoryIds === null) signUp();
+// Runs once, before the scenario: one account per journey VU, one sign-up at a time (no queue on the
+// backend's thread). Its requests are not in the Server-Timing trends (record() is never called here).
+export function setup() {
+  if (SCENARIO !== 'journey') return {};
+  const sessions = [];
+  for (let n = 1; n <= scenarios.journey.vus; n++) {
+    const res = signUpRequest('k6-journey', n);
+    if (!check(res, { 'signup 201': (r) => r.status === 201 })) fail(`signup failed: ${res.status} ${res.body}`);
+    const cookie = (res.cookies.expense_token || [])[0];
+    if (!cookie) fail('signup returned no expense_token cookie');
+    sessions.push(cookie.value);
+  }
+  http.cookieJar().set(BASE_URL, 'expense_token', sessions[0], { path: '/' });
+  const cats = http.get(`${BASE_URL}/api/categories`, { tags: { name: 'GET /api/categories' } });
+  const categoryIds = (cats.json('items') || []).map((c) => c.id);
+  if (categoryIds.length === 0) fail('no categories returned');
+  return { sessions, categoryIds };
+}
+
+function journey(data) {
+  if (categoryIds === null) {
+    // this VU's account from setup(); kept across iterations (options.noCookiesReset)
+    http.cookieJar().set(BASE_URL, 'expense_token', data.sessions[(exec.vu.idInTest - 1) % data.sessions.length], { path: '/' });
+    categoryIds = data.categoryIds;
+  }
   let res;
   if (exec.vu.iterationInScenario % 2 === 0) {
     res = http.get(`${BASE_URL}/api/expenses?page=1&limit=25`, { tags: { name: 'GET /api/expenses' } });
@@ -168,7 +192,7 @@ function exportAll() {
   sleep(2);
 }
 
-export default function () {
+export default function (data) {
   if (SCENARIO === 'export') exportAll();
-  else journey();
+  else journey(data);
 }

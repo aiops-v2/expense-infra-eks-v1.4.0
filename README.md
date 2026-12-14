@@ -438,8 +438,10 @@ k6 version
 k6 run -e DOMAIN="$DOMAIN" --summary-trend-stats "avg,p(50),p(95),p(99)" load/journey.js
 ```
 
-5 VUs, about 1 request/s each, 3 minutes: `GET /api/expenses` and a valid `POST /api/expenses` (each VU signs up
-its own `k6-journey-*@lab.local` user). The summary shows k6's phases (`http_req_blocked`, `connecting`,
+5 VUs, about 1 request/s each, 3 minutes: `GET /api/expenses` and a valid `POST /api/expenses`. Each VU has its own
+`k6-journey-*@lab.local` user, signed up one after the other in k6's `setup()` **before** the measured run: five
+sign-ups at the same instant queue their password hashes on the backend's one thread (drill D20) and spoiled the
+first minutes' averages and p99. The summary shows k6's phases (`http_req_blocked`, `connecting`,
 `tls_handshaking`, `sending`, `waiting`, `receiving`) and, parsed from each response's `Server-Timing`, the Trends
 `server_app_ms`, `server_db_ms`, `server_dbwait_ms` and `internet_and_alb_ms` (= waiting − app). Compare the
 **averages** of the two runs. No per-request id is used as a k6 tag.
