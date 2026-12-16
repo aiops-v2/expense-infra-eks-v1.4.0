@@ -62,13 +62,28 @@
     ]
   },
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "name": "Restarts",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "expr": "changes(kube_pod_container_status_restarts_total{namespace=\"$namespace\"}[1m]) > 0",
+        "step": "60s",
+        "titleFormat": "{{pod}} / {{container}} restarted",
+        "textFormat": "container {{container}} of pod {{pod}} restarted",
+        "useValueForTime": false
+      }
+    ]
   },
   "panels": [
     {
       "type": "stat",
-      "title": "API requests per second",
-      "description": "How busy is the API? All backend requests except unmatched routes.",
+      "title": "API requests per second (now, last 5 min)",
+      "description": "How busy is the API right now? All backend requests except unmatched routes and health checks, averaged over the last 5 minutes. It does not follow the picked time range: the sparkline behind the number does.",
       "targets": [
         {
           "datasource": {
@@ -122,25 +137,25 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 6
       }
     },
     {
       "type": "gauge",
-      "title": "Share of requests failing (5xx)",
-      "description": "What share of requests fail? 5xx responses divided by all requests over 5 minutes.",
+      "title": "Share of requests failing (5xx), selected range",
+      "description": "What share of requests failed in the picked time range? 5xx responses divided by all requests, counted over the whole range ($__range), so a burst of errors that is already over still shows. A [5m] rate here only showed the last 5 minutes and read 0.00 % right after an outage. The \"5xx per second\" panel next to it shows when.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(rate(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\", status_code=~\"5..\"}[5m])) or vector(0)) / sum(rate(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\"}[5m]))",
+          "expr": "(sum(increase(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\", status_code=~\"5..\"}[$__range])) or vector(0)) / sum(increase(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\"}[$__range]))",
           "legendFormat": "5xx share",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -186,7 +201,63 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 6,
+        "x": 5,
+        "y": 0,
+        "w": 4,
+        "h": 6
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "5xx per second",
+      "description": "When did requests fail? 5xx responses per second over time, so a spike shows where it happened.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\", status_code=~\"5..\"}[$__rate_interval])) or vector(0)",
+          "legendFormat": "5xx/s",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "id": 10,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 9,
         "y": 0,
         "w": 6,
         "h": 6
@@ -246,9 +317,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 15,
         "y": 0,
-        "w": 12,
+        "w": 9,
         "h": 6
       }
     },
@@ -402,7 +473,7 @@
     {
       "type": "table",
       "title": "Backend pods side by side",
-      "description": "Which pod is the odd one out? Per pod: requests/s, 5xx/s, CPU cores, memory working set, restarts.",
+      "description": "Which pod is the odd one out? Per pod: requests/s and 5xx/s now (last 5 min), CPU cores and memory now, 5xx and restarts over the picked time range, restarts since the pod was created.",
       "targets": [
         {
           "datasource": {
@@ -463,6 +534,30 @@
           "range": false,
           "instant": true,
           "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pod) (increase(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\", status_code=~\"5..\"}[$__range])) or (sum by (pod) (increase(http_requests_total{job=\"backend\", route!~\"unmatched|/api/health.*\", namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) * 0)",
+          "legendFormat": "",
+          "refId": "F",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"$namespace\", container=\"backend\", pod=~\"$pod\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "G",
+          "range": false,
+          "instant": true,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -478,11 +573,13 @@
             },
             "renameByName": {
               "pod": "Pod",
-              "Value #A": "req/s",
-              "Value #B": "5xx/s",
-              "Value #C": "CPU cores",
-              "Value #D": "Memory",
-              "Value #E": "Restarts"
+              "Value #A": "req/s (now)",
+              "Value #B": "5xx/s (now)",
+              "Value #C": "CPU cores (now)",
+              "Value #D": "Memory (now)",
+              "Value #E": "Restarts",
+              "Value #F": "5xx (range)",
+              "Value #G": "restarts (range)"
             }
           }
         }
@@ -504,7 +601,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Memory"
+              "options": "Memory (now)"
             },
             "properties": [
               {
@@ -546,6 +643,74 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "restarts (range)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx (range)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
       },
@@ -553,7 +718,7 @@
         "showHeader": true,
         "sortBy": [
           {
-            "displayName": "req/s",
+            "displayName": "req/s (now)",
             "desc": true
           }
         ]
@@ -566,23 +731,34 @@
       "gridPos": {
         "x": 0,
         "y": 14,
-        "w": 12,
+        "w": 14,
         "h": 8
       }
     },
     {
       "type": "state-timeline",
-      "title": "App pods up",
-      "description": "Were all app pods up? 1 = Prometheus could scrape the pod, 0 = it could not.",
+      "title": "App health",
+      "description": "Is each part of the app working? One row per container (ready = Kubernetes sends it traffic) and \"MySQL answers\" (mysql_up: mysqld itself answered the exporter). Not `up`: up = the scrape target answered; it is not the health of the service behind it. For mysql the target is the exporter sidecar, which stays up while mysqld is OOMKilled next to it. Red lines on every panel = restarts.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{namespace=\"$namespace\", job=~\"backend|frontend|mysql\"}",
-          "legendFormat": "{{job}} {{pod}}",
+          "expr": "max by (container, pod) (kube_pod_container_status_ready{namespace=\"$namespace\", container=~\"backend|frontend|mysql\"})",
+          "legendFormat": "{{container}} {{pod}}",
           "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(mysql_up{namespace=\"$namespace\"})",
+          "legendFormat": "MySQL answers",
+          "refId": "B",
           "range": true,
           "instant": false
         }
@@ -610,11 +786,11 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "down",
+                  "text": "not ready / no answer",
                   "color": "red"
                 },
                 "1": {
-                  "text": "up",
+                  "text": "ok",
                   "color": "green"
                 }
               }
@@ -639,9 +815,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 14,
         "y": 14,
-        "w": 12,
+        "w": 10,
         "h": 8
       }
     },

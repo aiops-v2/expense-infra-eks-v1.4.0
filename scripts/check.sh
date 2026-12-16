@@ -615,6 +615,19 @@ check "drills: T7 changes the trace-id maps to \"\$traced\$sampled\" (no id for 
 #                                     count_over_time(... [1m]) -> lokitool rules lint
 section "6. dashboard queries (promtool, lokitool)"
 check "dashboards: valid JSON" bash -c 'for f in k8s/*/dashboards/*.json; do jq empty "$f" || { echo "$f"; exit 1; }; done'
+# Expense / Panel types hid a MySQL outage: a gauge/stat that shows the last value of a [5m] rate is
+# "now", not the picked range, and must say "(now" in its title; up{} is not the health of MySQL
+# (the exporter sidecar stays up while mysqld restarts); restarts show as annotations.
+check "panel types: no gauge/stat shows lastNotNull of a [5m] rate without \"(now\" in its title; App health, not up{}; restart annotations" \
+  jq -e '
+    ([.panels[] | select(.type == "gauge" or .type == "stat")
+      | select((.options.reduceOptions.calcs // []) | index("lastNotNull"))
+      | select(any(.targets[]; .expr | test("rate\\([^)]*\\[5m\\]")))
+      | select(.title | contains("(now") | not) | .title] | length == 0)
+    and ([.panels[] | select(.title == "App health") | .targets[].expr] as $e
+      | ($e | length) > 0 and all($e[]; test("\\bup\\{") | not) and any($e[]; test("mysql_up")))
+    and any(.annotations.list[]; .expr | test("kube_pod_container_status_restarts_total"))
+    and any(.panels[]; .title | test("selected range"))' k8s/expense/dashboards/expense-panels.json
 # request-journey: every CloudWatch query carries this stack's ALB (and, for TargetResponseTime,
 # RequestCount and HTTPCode_Target_*, one of the two frontend target groups) LITERALLY: placeholders
 # Terraform fills in (k8s-expense.tf). No $variable in CloudWatch dimensions (it gave "no data" while
