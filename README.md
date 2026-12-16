@@ -82,7 +82,8 @@ What the apply builds, in order (`terraform/k8s-platform.tf`, `terraform/logging
 Check after the apply:
 
 - `https://expense.<domain>` answers 200 (the ALB gives 503 for about a minute until pod IPs are healthy).
-- `https://grafana.<domain>` (`admin / ExpenseLab@123`), `https://prometheus.<domain>`, `https://alertmanager.<domain>`
+- `https://grafana.<domain>` (`admin / ExpenseLab@123`; Grafana keeps logins across restarts, its database is on a
+  1Gi gp3 PVC), `https://prometheus.<domain>`, `https://alertmanager.<domain>`
   open from an `admin_cidrs` IP. Prometheus → Status → Targets: backend 2, frontend 2, mysql 1, blackbox, loki 1,
   alloy (one per node) up; `mysql_up` = 1.
 - Enforcement did not hide platform metrics: `count by (namespace) (kube_pod_info)` lists every namespace and
@@ -298,6 +299,19 @@ spans. Links:
   trace them; `frontend.yaml`, `$traced`).
 - Prometheus: `traces_service_graph_request_total` and `traces_spanmetrics_calls_total` return series.
 - DevTools → Network → an `/api/` response has `Server-Timing`, `X-Request-ID`, `X-Amzn-Trace-Id`.
+
+### Grafana password
+
+Grafana reads `admin-password` from Secret `grafana-admin` only when it creates its database, and that database
+now survives restarts (PVC `grafana`, 1Gi gp3). After changing the password in `k8s/platform/grafana-admin.yaml`
+and applying, set it in the running Grafana too:
+
+```bash
+kubectl -n monitoring exec deploy/grafana -c grafana -- grafana cli admin reset-admin-password '<new password>'
+```
+
+`scripts/check.sh --live` signs in with the Secret's value, so the two must match. A Grafana restart is
+`Recreate` (the volume is ReadWriteOnce): a few seconds offline, then everyone is still signed in.
 
 ## Where the time goes (the breakdown model)
 

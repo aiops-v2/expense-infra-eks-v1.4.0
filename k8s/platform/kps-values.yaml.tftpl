@@ -290,8 +290,20 @@ grafana:
     analytics:
       reporting_enabled: false
 
+  # Grafana's own SQLite database (users, login sessions, preferences, Explore history, stars) on an
+  # EBS volume. On an emptyDir every restart (rollout, a datasource change) logged everyone out.
+  # Dashboards and datasources are provisioned from ConfigMaps either way. The PVC goes with the
+  # release on terraform destroy (no keep policy; StorageClass gp3 reclaimPolicy Delete).
   persistence:
-    enabled: false # everything is provisioned from ConfigMaps
+    enabled: true
+    type: pvc
+    storageClassName: gp3
+    size: 1Gi
+    accessModes: [ReadWriteOnce]
+  # ReadWriteOnce: two Grafana pods can't share the volume, so a rollout stops the old pod before it
+  # starts the new one. A Grafana restart = a few seconds offline; fine for a lab.
+  deploymentStrategy:
+    type: Recreate
 
   # Service account `grafana` (named, not derived): the EKS Pod Identity association
   # monitoring/grafana (terraform/cloudwatch.tf) gives these pods read-only CloudWatch access.
