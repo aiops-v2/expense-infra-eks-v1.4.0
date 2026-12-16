@@ -716,6 +716,12 @@ check "drills: D20 file (Owner, Break, Watch, Explain, Discuss, Undo), in drills
 # T1: nginx names its span after the location: /api/ for every API call (seen live).
 check "drills: T1 names the nginx span /api/ (not /api/expenses)" bash -c '
   grep -q "nginx SERVER \`/api/\`" drills/traces/T1-first-trace.md && ! grep -n "nginx SERVER \`/api/expenses\`" drills/traces/T1-first-trace.md'
+# Measured 2026-12-16: backend spans end after the nginx span on the same node too (timestamp
+# resolution and when each side ends its span), so no drill may promise bars nest across services.
+check "drills: T1 says children nest within one service only, parent/child from the ids; no drill says otherwise" bash -c '
+  grep -q "Within one service, children sit inside" drills/traces/T1-first-trace.md &&
+  grep -q "come from the ids" drills/traces/T1-first-trace.md &&
+  ! grep -rn "children inside their parent" drills/'
 # The workstation installs k6 from dl.k6.io (README "Load test") and ws-check shows its version.
 check "workstation: userdata installs k6 (dnf, dl.k6.io repo.rpm) and ws-check runs k6 version" bash -c '
   f=terraform/templates/workstation.sh.tftpl
