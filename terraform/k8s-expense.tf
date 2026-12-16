@@ -52,9 +52,11 @@ data "kubectl_file_documents" "mysql" {
 
 locals {
   # sha256 of mysql-config (key zz-lab.cnf), like the frontend's below: a config change rolls mysql-0.
+  # Match by name: mysql.yaml has a second ConfigMap (mysql-initdb) without that key.
   mysql_config_hash = sha256(one([
     for d in values(data.kubectl_file_documents.mysql.manifests) :
-    yamldecode(d).data["zz-lab.cnf"] if yamldecode(d).kind == "ConfigMap"
+    yamldecode(d).data["zz-lab.cnf"]
+    if yamldecode(d).kind == "ConfigMap" && yamldecode(d).metadata.name == "mysql-config"
   ]))
 }
 

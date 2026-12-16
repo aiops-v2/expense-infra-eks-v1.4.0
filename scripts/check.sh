@@ -617,6 +617,11 @@ check "mysql: request >= 768Mi, limit >= 1536Mi, no cpu limit; innodb_buffer_poo
   [ -n "$bp" ] && grep -q "innodb_buffer_pool_size = $((bp * 1024 * 1024));" drills/db/restore-mysql.sh &&
     [ "$(yq "select(.kind == \"StatefulSet\") | .spec.template.metadata.annotations[\"config-hash\"]" "$f")" = CONFIG_HASH_SET_BY_TERRAFORM ] &&
     grep -q "local.mysql_config_hash" terraform/k8s-expense.tf && grep -q "PodOOMKilled" drills/README.md'
+# mysql.yaml has two ConfigMaps (mysql-initdb, mysql-config); only mysql-config has zz-lab.cnf. A hash that
+# picks every ConfigMap fails at plan time ("Invalid index"), which terraform validate does not see.
+check "mysql: mysql_config_hash picks the ConfigMap by name; mysql-config has key zz-lab.cnf" bash -c '
+  grep -qF "yamldecode(d).metadata.name == \"mysql-config\"" terraform/k8s-expense.tf &&
+    [ "$(yq "select(.kind == \"ConfigMap\" and .metadata.name == \"mysql-config\") | .data | has(\"zz-lab.cnf\")" k8s/expense/app/mysql.yaml)" = true ]'
 # Drill T7 samples with $sampled: its snippet must change the maps too, or unsampled lines log a dead id.
 check "drills: T7 changes the trace-id maps to \"\$traced\$sampled\" (no id for unsampled requests)" \
   grep -qF 'map "$traced$sampled"' drills/traces/T7-sampling.md
