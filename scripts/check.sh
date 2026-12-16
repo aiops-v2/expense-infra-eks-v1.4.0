@@ -779,6 +779,11 @@ fi
 
 # ---- 8. load test and drill files ------------------------------------------------------------
 section "8. load test (k6) and drill files"
+# Every tracked .sh is committed executable (git mode 100755); a 100644 file gives students
+# "Permission denied" on ./drills/db/restore-mysql.sh and the like. Fix: git update-index --chmod=+x <file>
+check "scripts: every tracked .sh file is mode 100755 in git" bash -c '
+  bad=$(git ls-files -s -- "*.sh" | awk "\$1 != \"100755\" {print \$4}")
+  [ -z "$bad" ] || { echo "not 100755:"; echo "$bad"; exit 1; }'
 # k6_inspect <scenario>: the script parses and k6 builds that scenario (k6 inspect runs the init code)
 k6_inspect() {
   command -v k6 >/dev/null || { echo "(k6 not installed: skipped; the workstation userdata installs it)"; return 0; }
