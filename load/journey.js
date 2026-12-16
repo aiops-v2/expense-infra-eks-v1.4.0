@@ -4,8 +4,10 @@
 // (a real internet path). The server's own time is the same in both; the difference is network.
 //
 //   k6 run -e DOMAIN=<domain> --summary-trend-stats "avg,p(50),p(95),p(99)" load/journey.js
+//   k6 run -e DOMAIN=<domain> -e DURATION=30m load/journey.js      # longer: drills, dashboards, alerts
 //
-// Scenario journey (default): 5 VUs, ~1 request/s each, 3 minutes. Each VU gets its own
+// Scenario journey (default): 5 VUs, ~1 request/s each, for DURATION (-e DURATION, default 3m; k6
+// durations such as 90s, 30m, 1h). The VUs stay 5: setup() signs up one account per VU. Each VU gets its own
 // k6-journey-*@lab.local account, then alternates GET /api/expenses and a valid POST /api/expenses.
 // The accounts are made in setup(), one after the other, BEFORE the measured run starts: when each VU
 // signed up in its first iteration, five sign-ups hit the backend at the same instant; their bcrypt
@@ -54,9 +56,13 @@ if (!BASE_URL) {
 const N = Number(__ENV.N || 5);
 if (!Number.isInteger(N) || N < 1 || N > 20) throw new Error('N must be an integer from 1 to 20');
 
+// Scenario journey: how long it runs (k6 duration: 90s, 30m, 1h30m). Default 3m.
+const DURATION = __ENV.DURATION || '3m';
+if (!/^(\d+(ms|s|m|h))+$/.test(DURATION)) throw new Error('DURATION must be a k6 duration such as 90s, 30m or 1h');
+
 const scenarios = {
-  // 5 VUs x ~1 request/s for 3 minutes
-  journey: { executor: 'constant-vus', vus: 5, duration: '3m' },
+  // 5 VUs x ~1 request/s for DURATION (default 3m). Keep 5: setup() signs up one account per VU.
+  journey: { executor: 'constant-vus', vus: 5, duration: DURATION },
   // D12: 1 VU downloading the drill user's export (~4.2 MB CSV / ~12 MB JSON), 2 minutes
   export: { executor: 'constant-vus', vus: 1, duration: '2m' },
   // D20: N VUs, one iteration each. k6 starts every VU of the scenario together: N simultaneous sign-ups.

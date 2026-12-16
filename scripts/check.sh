@@ -799,6 +799,12 @@ check "load: journey.js signs up in setup(), not in the measured iterations; rec
   grep -q "^export function setup()" $f &&
     ! awk "/^function journey\(/,/^}/" $f | grep -q "signUp" &&
     [ "$(grep -c "^  record(res);" $f)" = 2 ]'
+# The journey runs for -e DURATION (default 3m); its VUs stay 5 (setup() signs up one account per VU).
+check "load: journey runs 5 VUs for -e DURATION (default 3m, 30m when set), rejects DURATION=30" bash -c '
+  command -v k6 >/dev/null || { echo "(k6 not installed: skipped)"; exit 0; }
+  i() { k6 inspect -e DOMAIN=example.com "$@" load/journey.js | jq -r ".scenarios.journey | \"\(.vus) \(.duration)\""; }
+  [ "$(i)" = "5 3m0s" ] && [ "$(i -e DURATION=30m)" = "5 30m0s" ] &&
+    ! k6 inspect -e DOMAIN=example.com -e DURATION=30 load/journey.js >/dev/null 2>&1'
 check "load: k6 rejects SCENARIO=signup-burst -e N=0 (N must be 1-20)" bash -c '
   command -v k6 >/dev/null || { echo "(k6 not installed: skipped)"; exit 0; }
   ! k6 inspect -e DOMAIN=example.com -e SCENARIO=signup-burst -e N=0 load/journey.js >/dev/null 2>&1'
