@@ -601,16 +601,22 @@ check "logs: nginx logs trace_id/span_id only for traced requests (\$traced maps
     grep -qE "^ *set \\\$traced \"\";" "$1" &&
     [ "$(grep -cE "^ *otel_trace on;" "$1")" = "$(grep -cE "^ *set \\\$traced 1;" "$1")" ] &&
     awk "/location \/api\/ \{/ { f = 1 } f && /set \\\$traced 1;/ { ok = 1 } f && /^ *\}/ { exit } END { exit !ok }" "$1"' _ "$WORK/nginx-traced.conf"
-# MySQL was OOMKilled at a 512Mi limit under normal load (474-508 MiB): limit 1Gi, request 512Mi,
-# and the buffer pool written down = the value restore-mysql.sh sets back after D13.
-check "mysql: container mysql request 512Mi / limit 1Gi; innodb_buffer_pool_size 128M = restore-mysql.sh (134217728)" bash -c '
+# MySQL was OOMKilled at 512Mi under normal load (474-508 MiB): request >= 768Mi, limit >= 1536Mi, a cpu
+# request and no cpu limit; the buffer pool set explicitly in mysql-config and the same value in
+# restore-mysql.sh (what D13 restores); mysql-0 rolls on a config change (config-hash).
+check "mysql: request >= 768Mi, limit >= 1536Mi, no cpu limit; innodb_buffer_pool_size explicit = restore-mysql.sh; config-hash" bash -c '
   f=k8s/expense/app/mysql.yaml
-  r=$(yq "select(.kind == \"StatefulSet\") | .spec.template.spec.containers[] | select(.name == \"mysql\") | .resources.requests.memory + \" \" + .resources.limits.memory" "$f")
-  echo "mysql memory request/limit: $r"
-  [ "$r" = "512Mi 1Gi" ] &&
-    yq "select(.kind == \"ConfigMap\" and .metadata.name == \"mysql-config\") | .data[]" "$f" | grep -qE "^innodb_buffer_pool_size +=  *128M$" &&
-    grep -q "innodb_buffer_pool_size = 134217728" drills/db/restore-mysql.sh &&
-    grep -q "PodOOMKilled" drills/README.md'
+  mi() { case "$1" in *Gi) echo $(( ${1%Gi} * 1024 ));; *Mi) echo "${1%Mi}";; *) echo 0;; esac; }
+  r=$(yq "select(.kind == \"StatefulSet\") | .spec.template.spec.containers[] | select(.name == \"mysql\") | .resources" "$f")
+  req=$(yq ".requests.memory" <<<"$r"); lim=$(yq ".limits.memory" <<<"$r")
+  echo "mysql memory request $req, limit $lim, cpu limit $(yq ".limits.cpu" <<<"$r")"
+  [ "$(mi "$req")" -ge 768 ] && [ "$(mi "$lim")" -ge 1536 ] && [ "$(yq ".limits.cpu" <<<"$r")" = null ] &&
+    [ "$(yq ".requests.cpu" <<<"$r")" != null ] || exit 1
+  bp=$(yq "select(.kind == \"ConfigMap\" and .metadata.name == \"mysql-config\") | .data[]" "$f" | sed -n "s/^innodb_buffer_pool_size *= *\([0-9]*\)M$/\1/p")
+  echo "innodb_buffer_pool_size ${bp:-not set}M"
+  [ -n "$bp" ] && grep -q "innodb_buffer_pool_size = $((bp * 1024 * 1024));" drills/db/restore-mysql.sh &&
+    [ "$(yq "select(.kind == \"StatefulSet\") | .spec.template.metadata.annotations[\"config-hash\"]" "$f")" = CONFIG_HASH_SET_BY_TERRAFORM ] &&
+    grep -q "local.mysql_config_hash" terraform/k8s-expense.tf && grep -q "PodOOMKilled" drills/README.md'
 # Drill T7 samples with $sampled: its snippet must change the maps too, or unsampled lines log a dead id.
 check "drills: T7 changes the trace-id maps to \"\$traced\$sampled\" (no id for unsampled requests)" \
   grep -qF 'map "$traced$sampled"' drills/traces/T7-sampling.md

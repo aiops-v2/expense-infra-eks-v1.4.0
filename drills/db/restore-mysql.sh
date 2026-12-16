@@ -22,9 +22,9 @@ if [ -s "$SAVED" ]; then
   echo "restoring from $SAVED"
   ./mysql-shell.sh <"$SAVED"
 else
-  # The values of mysql-config (zz-lab.cnf) and the MySQL 8.4 defaults.
+  # The values of mysql-config (zz-lab.cnf: buffer pool 256M = 268435456) and the MySQL 8.4 defaults.
   echo "no $SAVED: restoring the lab defaults"
-  ./mysql-shell.sh -e "SET GLOBAL max_connections = 50; SET GLOBAL innodb_buffer_pool_size = 134217728;
+  ./mysql-shell.sh -e "SET GLOBAL max_connections = 50; SET GLOBAL innodb_buffer_pool_size = 268435456;
     SET GLOBAL long_query_time = 0.5; SET GLOBAL innodb_lock_wait_timeout = 50;"
 fi
 ./mysql-shell.sh -e "ALTER TABLE expenses ALTER INDEX idx_expenses_user_date VISIBLE;" 2>/dev/null || true

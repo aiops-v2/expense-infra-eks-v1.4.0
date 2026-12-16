@@ -96,14 +96,23 @@ data:
     innodb_print_all_deadlocks             = ON
     # ---- Limits (small on purpose: the connection drills hit it quickly)
     max_connections                        = 50
-    # ---- Memory: a known budget, not defaults. The container limit (StatefulSet below) is sized
-    # from these. Buffer pool 128M = MySQL's default, written down because D13 shrinks it at runtime
-    # and drills/db/restore-mysql.sh puts back exactly this value (134217728).
-    innodb_buffer_pool_size                = 128M
+    # ---- Memory: a known budget, not defaults. The container's request/limit (StatefulSet below)
+    # are sized from it: buffer pool 256M + performance_schema ~150-250M + 50 connections x a few MB
+    # + log buffer and caches = about 600-750M -> request 768Mi, limit 1536Mi.
+    # Buffer pool: was the 128M default. D13 shrinks it at runtime; drills/db/restore-mysql.sh puts
+    # back exactly this value (268435456).
+    innodb_buffer_pool_size                = 256M
+    # redo log buffer: a transaction's changes wait here before the log write
+    innodb_log_buffer_size                 = 16M
+    # in-memory temporary tables (GROUP BY, ORDER BY): bigger ones go to disk
+    tmp_table_size                         = 32M
+    max_heap_table_size                    = 32M
     # statement digests for mysqld-exporter (default ON in MySQL 8; set to make it explicit). It costs
-    # memory: performance_schema allocates its tables (digests, events_statements_*) as it fills,
-    # roughly 100-200 MB on top of the buffer pool, per-connection buffers and the slow log.
+    # memory: performance_schema allocates its tables (digests, events_statements_*) as it fills.
     performance_schema                     = ON
+    # digest and SQL text kept per statement: caps performance_schema's per-statement memory
+    performance_schema_max_digest_length   = 1024
+    performance_schema_max_sql_text_length = 1024
 ---
 # StatefulSet: a fixed pod name (mysql-0) and a PVC per pod (data-mysql-0) that
 # survives pod restarts. Delete the pod and it comes back on the same EBS volume.
@@ -132,6 +141,11 @@ spec:
       labels:
         app.kubernetes.io/name: mysql
         app.kubernetes.io/part-of: expense
+      annotations:
+        # sha256 of mysql-config above. Terraform replaces the placeholder (terraform/k8s-expense.tf,
+        # local.mysql_config_hash): MySQL reads its config only at start, so a changed config = a
+        # changed pod template = mysql-0 restarts (a short outage; MySQLRestarted fires on purpose).
+        config-hash: CONFIG_HASH_SET_BY_TERRAFORM
     spec:
       terminationGracePeriodSeconds: 30
       containers:
@@ -169,17 +183,19 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
-          # Measured 2026-12-16 under the k6 journey, no drill: the working set climbed to 474-508 MiB
-          # and the container was OOMKilled at the old 512Mi limit three times (MySQLRestarted +
-          # PodOOMKilled, every DB drill reading turned to noise). Request 512Mi = the measured use,
-          # limit 1Gi = room for a warm buffer pool, performance_schema and 50 connections. A t3.medium
-          # node (4 GiB) still fits the request next to the rest.
+          # Seen 2026-12-16 under the normal k6 journey, no drill: peaks of 474-508 MiB, then OOMKilled
+          # at the old 512Mi limit (4 restarts in ~3 h; each one failed ~14 % of requests and fired
+          # MySQLRestarted + PodOOMKilled). The request is what the scheduler counts: 768Mi = the
+          # mysql-config budget above (~600-750M) + headroom. The limit is what the kernel enforces:
+          # 1536Mi = 3x the old limit, OOM only if something is really wrong. ContainerMemoryNearLimit
+          # (90 % of the limit) stays quiet at the expected ~750Mi. No cpu limit: throttling a database
+          # makes every query slower. Nodes: monitoring/versions.md "Resource requests budget".
           resources:
             requests:
-              cpu: 100m
-              memory: 512Mi
+              cpu: 250m
+              memory: 768Mi
             limits:
-              memory: 1Gi
+              memory: 1536Mi
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql

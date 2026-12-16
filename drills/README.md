@@ -200,8 +200,9 @@ Alertmanager UI → tick "Inhibited" to see them.
 Before a DB drill: `mysql-0` must be steady (`kubectl -n expense get pod mysql-0`: no recent restart). An
 OOM restart of the `mysql` container fires `MySQLRestarted` and `PodOOMKilled` (the signal for this
 failure: Pod health → last termination reason OOMKilled), and it resets every MySQL counter the drills
-read. Don't start a drill while it is restarting; wait for `[RESOLVED]`. The container's limit is 1Gi
-(`k8s/expense/app/mysql.yaml`, measured peaks ~0.5 GiB under the k6 journey).
+read. Don't start a drill while it is restarting; wait for `[RESOLVED]`. The container requests 768Mi
+and is limited to 1536Mi (`k8s/expense/app/mysql.yaml`; peaks of ~0.5 GiB under the k6 journey were
+OOMKilled at the old 512Mi limit).
 
 ## Run one
 

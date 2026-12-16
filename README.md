@@ -499,8 +499,10 @@ only way in: a `kubectl edit` on a Terraform-managed object shows up as drift in
 - `k8s/platform/alloy/config.alloy`: `terraform apply` rolls the Alloy DaemonSet (the chart's `checksum/config`).
   Check it first: `alloy fmt --test` and `alloy validate` (both in `scripts/check.sh`).
 - `k8s/expense/monitoring/loki-rules.yaml`: the Loki rules sidecar reloads it within a minute, no restart.
-- `k8s/expense/app/mysql.yaml` ConfigMap `mysql-config`: MySQL reads it only at start; restart `mysql-0`
-  (`kubectl -n expense delete pod mysql-0`, a short outage: `MySQLRestarted` fires on purpose).
+- `k8s/expense/app/mysql.yaml` ConfigMap `mysql-config`: MySQL reads it only at start. `terraform apply` rolls
+  `mysql-0` by itself (a config hash on the pod template, like the frontend's): a short outage, `MySQLRestarted`
+  fires once on purpose. The memory settings there are a budget: change them together with the container's
+  request/limit (768Mi / 1536Mi) and `monitoring/versions.md` "Resource requests budget".
 - Sampling: 100 % in this lab, decided by nginx (`otel_trace on;` in the frontend ConfigMap); the backend follows the
   parent's decision. Drill T7 shows a 10 % setting.
 - MySQL passwords and the exporter user are read only on the first start of an empty volume. Every apply from zero

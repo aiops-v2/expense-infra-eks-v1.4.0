@@ -50,10 +50,18 @@ data "kubectl_file_documents" "mysql" {
   content = file("${local.k8s_dir}/expense/app/mysql.yaml")
 }
 
+locals {
+  # sha256 of mysql-config (key zz-lab.cnf), like the frontend's below: a config change rolls mysql-0.
+  mysql_config_hash = sha256(one([
+    for d in values(data.kubectl_file_documents.mysql.manifests) :
+    yamldecode(d).data["zz-lab.cnf"] if yamldecode(d).kind == "ConfigMap"
+  ]))
+}
+
 resource "kubectl_manifest" "mysql" {
   for_each = data.kubectl_file_documents.mysql.manifests
 
-  yaml_body         = each.value
+  yaml_body         = replace(each.value, "CONFIG_HASH_SET_BY_TERRAFORM", local.mysql_config_hash)
   server_side_apply = true
   wait              = true
 

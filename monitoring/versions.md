@@ -240,3 +240,31 @@ The workstation's Alertmanager release archive (v0.35.1, the same as kps) contai
 the userdata keeps both in `/opt/alertmanager`. `check.sh` starts `alertmanager` on 127.0.0.1:19093 with the merged
 config for a few seconds, posts alerts through the v2 API and reads `status.inhibitedBy` (nothing is delivered:
 `group_wait`, 10s, is longer than the ~3 s test). Checked locally with Alertmanager 0.35.1: 8 of 8 cases pass.
+
+## Resource requests budget (changes-05, mysql-0 at 768Mi)
+
+What the scheduler reserves: every pod's **requests** (limits don't count). Repo values from `helm template` of the
+pinned charts with the repo's values (2026-12-16); the EKS add-ons are not in this repo: their defaults, approximate.
+Sidecars without requests (Grafana's two, Loki's rules sidecar, the operator's config-reloader) count 0.
+
+| Group | Pods | CPU | Memory |
+| --- | --- | --- | --- |
+| expense | backend ×2 (100m/128Mi), frontend ×2 (nginx 50m/64Mi + exporter 10m/16Mi), mysql-0 (mysql 250m/768Mi + exporter 10m/16Mi + slow-log 5m/8Mi) | 585m | 1208Mi |
+| monitoring | Prometheus 200m/512Mi, Alertmanager 50m/64Mi, Grafana 100m/256Mi, operator 50m/64Mi, kube-state-metrics 20m/64Mi, blackbox 10m/32Mi, Loki 100m/512Mi, Tempo 100m/512Mi | 630m | 2016Mi |
+| kube-system (repo) | aws-load-balancer-controller (no requests), metrics-server 100m/200Mi | 100m | 200Mi |
+| kube-system (EKS add-ons, approx.) | CoreDNS ×2 (100m/70Mi), EBS CSI controller ×2 (~60m/240Mi) | 320m | 620Mi |
+| per node (DaemonSets) | Alloy 50m/128Mi, node-exporter 20m/32Mi; add-ons: aws-node ~25m, kube-proxy ~100m, ebs-csi-node ~30m/120Mi, pod identity agent ~0 | 225m | 280Mi |
+| **total, 2 nodes** | | **2085m** | **4604Mi** |
+
+Allocatable per `t3.medium` (AL2023): ~1930m CPU and ~3.4 GiB (~3480Mi) memory, 2 vCPU / 4 GiB minus kube-reserved
+and the eviction threshold. Confirm on a node: `kubectl describe node | grep -A6 Allocatable` (with `maxPods: 110`
+check that kube-reserved memory is the default's, not sized for 110 pods).
+
+| Rule (changes-05) | 2 × t3.medium | Result |
+| --- | --- | --- |
+| total requests ≤ 80 % of all nodes' allocatable | memory 4604 / 6960Mi = 66 %, CPU 2085 / 3860m = 54 % | pass |
+| the largest pod fits on one node | mysql-0 792Mi (Prometheus 512Mi) vs ~3200Mi free after the DaemonSets | pass |
+| (not required) requests survive one node loss | 4604Mi > one node's 3480Mi | no: kps's `KubeMemoryOvercommit` fires, and in drill 15 some pods stay Pending until the replacement node joins |
+
+Decision: `node_count` stays **2**. Three nodes (+USD 0.042/h On-Demand) would bring the one-node-loss case to
+~70 % (4884 / 6960Mi) and silence `KubeMemoryOvercommit`; set `node_count = 3` in terraform.tfvars for that.

@@ -25,8 +25,9 @@ drills/db/app-as-drill-user.sh list 300
 
 ## Explain
 
+The lab's buffer pool is 256M (`mysql-config`); 5 MB is MySQL's minimum, so almost no page stays cached.
 Memory saturation inside the database: same queries, now from disk (EBS). Compare with D14 (cold after a restart).
 
 ## Undo
 
-`drills/db/restore-mysql.sh` (puts the old size back).
+`drills/db/restore-mysql.sh` (puts the saved size back; without a save: 256M).
