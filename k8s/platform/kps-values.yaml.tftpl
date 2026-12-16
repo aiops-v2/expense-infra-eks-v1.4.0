@@ -315,19 +315,22 @@ grafana:
         maxLines: 1000
         # Log line -> trace. A "trace_id":"<32 hex>" in a line (nginx access log, backend JSON) becomes
         # a TraceID link to Tempo. nginx writes "trace_id":"" for a request it didn't sample: no match,
-        # no dead link. `$$` because this file is a Terraform template: Grafana gets one $.
+        # no dead link.
+        # Three $ signs in url, two escapes: templatefile() turns a doubled $ before a brace into one,
+        # and Grafana provisioning expands dollar-brace as an env var (none here, so "") unless the $
+        # is doubled. Grafana gets the data link variable __value.raw with one $.
         derivedFields:
           - name: TraceID
             matcherRegex: '"trace_id":"([0-9a-f]{32})"'
             datasourceUid: tempo
-            url: '$${__value.raw}'
+            url: '$$${__value.raw}'
             urlDisplayLabel: View trace
           # MySQL slow log: the backend adds the trace context to every statement as a comment
           # (sqlcommenter, /*traceparent='00-<trace id>-<span id>-01'*/), and the slow log keeps it.
           - name: TraceID (SQL)
             matcherRegex: "traceparent='00-([0-9a-f]{32})-"
             datasourceUid: tempo
-            url: '$${__value.raw}'
+            url: '$$${__value.raw}'
             urlDisplayLabel: View trace
 
     # Tempo (terraform/tracing.tf): Explore -> Tempo, the Traces panels, the service graph.

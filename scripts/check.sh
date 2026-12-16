@@ -23,7 +23,10 @@
 #                             ruler has loaded the expense log rules (one fetch, port-forward to
 #                             svc/loki), Tempo has no expense-frontend traces for /api/health/ in the
 #                             last 5 min (port-forward to svc/tempo), one throw-away sign-up through the
-#                             ALB shows up in Tempo as a password.hash span, and the backend's debug
+#                             ALB shows up in Tempo as a password.hash span, Grafana's Loki datasource
+#                             has a working trace link (url ${__value.raw}) on every derived field
+#                             (port-forward to svc/grafana, admin login from Secret grafana-admin, not
+#                             printed), and the backend's debug
 #                             routes are a 404 from nginx through the ALB in any letter case; needs
 #                             kubectl access and DOMAIN (/etc/profile.d/expense.sh on the workstation)
 #
@@ -227,6 +230,25 @@ signup_traced() {
   return 1
 }
 
+# grafana_trace_links <grafana url>: every derived field of the Loki datasource, as Grafana really has
+# it (GET /api/datasources/uid/loki), links to the trace with url ${__value.raw}. An empty url means
+# a $ escape went missing (kps-values.yaml.tftpl): "View trace" then opens an empty Tempo query.
+# The admin login is read from Secret grafana-admin and given to curl on stdin as a header (-H @-): it is not in
+# the process list and not printed.
+grafana_trace_links() {
+  local g="$1" u p
+  u=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-user}' | base64 -d) &&
+    p=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d) &&
+    [ -n "$u" ] && [ -n "$p" ] || { echo "cannot read Secret grafana-admin (monitoring)"; return 1; }
+  printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$u" "$p" | base64 | tr -d '\n')" |
+    curl -s --max-time 10 -H @- "$g/api/datasources/uid/loki" >"$WORK/loki-ds.json"
+  unset u p
+  jq -r '.jsonData.derivedFields[]? | "\(.name): url \(.url | tojson)"' "$WORK/loki-ds.json" 2>/dev/null ||
+    { echo "no datasource JSON from Grafana: $(head -c 200 "$WORK/loki-ds.json")"; return 1; }
+  jq -e '(.jsonData.derivedFields | length) > 0 and
+    all(.jsonData.derivedFields[]; .url == "${__value.raw}")' "$WORK/loki-ds.json" >/dev/null
+}
+
 # ================================================================== --live
 if [ "$MODE" = --live ]; then
   section "routes: the generated config in the cluster"
@@ -273,6 +295,13 @@ if [ "$MODE" = --live ]; then
     fi
   else
     fail "live: port-forward to svc/tempo (monitoring) on 127.0.0.1:13200"
+  fi
+
+  section "grafana: Loki log line -> trace links (derived fields)"
+  if port_forward grafana 13000 80; then
+    check "live: Grafana Loki datasource: every derived field url is \${__value.raw} (View trace opens the trace)" grafana_trace_links http://127.0.0.1:13000
+  else
+    fail "live: port-forward to svc/grafana (monitoring) on 127.0.0.1:13000"
   fi
 
   section "workstation: k6 (load/journey.js, drills D12 and D20)"
@@ -374,6 +403,10 @@ if [ -s "$WORK/kps.yaml" ]; then
   expect "kps: KSM exports the namespace label team" 'select(.kind == "Deployment" and .metadata.name == "kps-kube-state-metrics") | .spec.template.spec.containers[0].args[] | select(test("labels-allowlist"))' "--metric-labels-allowlist=namespaces=[team]"
   expect "kps: Grafana datasource Loki (uid loki, http://loki.monitoring.svc:3100)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "loki") | .type + " " + .url' "loki http://loki.monitoring.svc:3100"
   expect "kps: Loki derived fields TraceID + TraceID (SQL) -> tempo" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "loki") | [.jsonData.derivedFields[] | .name + ">" + .datasourceUid] | join(",")' "TraceID>tempo,TraceID (SQL)>tempo"
+  # Two escapes: the .tftpl has $$${...}; templatefile() leaves $${...} in the ConfigMap; Grafana
+  # provisioning reads $$ as one $ (a single $ would be env-expanded to ""). Single quotes: no shell expansion.
+  expect "kps: every Loki derived field url is \$\${__value.raw} in the provisioning file (Grafana gets \${__value.raw})" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "loki") | [.jsonData.derivedFields[] | .url] | join(",")' '$${__value.raw},$${__value.raw}'
+  expect "kps: no unescaped \${ in the provisioned datasources (Grafana would expand it as an env var)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | [match("(^|[^$])[$][{]"; "g")] | length' "0"
   expect "kps: Grafana datasource Tempo (uid tempo, http://tempo.monitoring.svc:3200)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "tempo") | .type + " " + .url' "tempo http://tempo.monitoring.svc:3200"
   expect "kps: Grafana datasource CloudWatch (uid cloudwatch, Pod Identity = authType default)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "cloudwatch") | .type + " " + .jsonData.authType + " " + .jsonData.defaultRegion' "cloudwatch default $SAMPLE_REGION"
   expect "kps: Prometheus exemplar links -> tempo (trace_id)" 'select(.kind == "ConfigMap" and .metadata.name == "kps-grafana-datasource") | .data["datasource.yaml"] | from_yaml | .datasources[] | select(.uid == "prometheus") | .jsonData.exemplarTraceIdDestinations[0] | .datasourceUid + " " + .name' "tempo trace_id"
