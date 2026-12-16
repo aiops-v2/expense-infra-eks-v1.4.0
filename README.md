@@ -293,7 +293,9 @@ spans. Links:
 - Open `https://expense.<domain>`, sign in, add an expense. Grafana → Explore → Tempo → Search, service
   `expense-frontend`: one trace per request with ≥ 4 spans; backend spans carry `k8s.namespace.name=expense`.
 - Explore → Loki → `{namespace="expense", container=~"frontend|backend"} |= "<trace_id>"` shows the nginx and
-  the backend line of that request; the `TraceID` link on each opens the trace.
+  the backend line of that request; the `TraceID` link on each opens the trace. Click from an `/api/` line:
+  nginx lines of static files and of `/api/health/` have `trace_id` "" and no link, by design (nginx didn't
+  trace them; `frontend.yaml`, `$traced`).
 - Prometheus: `traces_service_graph_request_total` and `traces_spanmetrics_calls_total` return series.
 - DevTools → Network → an `/api/` response has `Server-Timing`, `X-Request-ID`, `X-Amzn-Trace-Id`.
 

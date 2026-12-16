@@ -24,7 +24,9 @@
 #                             svc/loki), Tempo has no expense-frontend traces for /api/health/ in the
 #                             last 5 min (port-forward to svc/tempo), one throw-away sign-up through the
 #                             ALB shows up in Tempo as a password.hash span, Grafana's Loki datasource
-#                             has a working trace link (url ${__value.raw}) on every derived field
+#                             has a working trace link (url ${__value.raw}) on every derived field,
+#                             nginx logs a trace_id only for requests it traced (/ and /api/health/
+#                             lines have "", an /api/expenses id opens in Tempo)
 #                             (port-forward to svc/grafana, admin login from Secret grafana-admin, not
 #                             printed), and the backend's debug
 #                             routes are a 404 from nginx through the ALB in any letter case; needs
@@ -230,6 +232,39 @@ signup_traced() {
   return 1
 }
 
+# nginx_trace_ids <loki url> <tempo url> <domain>: / and /api/health/ through the ALB, once each with a
+# random query string; their nginx lines in Loki must have trace_id "" (not traced, so no id: a link
+# would say "trace not found"). A recent nginx line for /api/expenses must have a 32-hex trace_id that
+# Tempo returns. Lines reach Loki through Alloy in seconds: up to 30 s of retries.
+nginx_trace_ids() {
+  local l="$1" t="$2" domain="$3" tag now i lines static health id code
+  tag="check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+  curl -s -o /dev/null --max-time 15 "https://expense.$domain/?$tag"
+  curl -s -o /dev/null --max-time 15 "https://expense.$domain/api/health/ready?$tag"
+  for i in $(seq 1 10); do
+    now=$(date +%s)
+    lines=$(curl -s --max-time 10 -G "$l/loki/api/v1/query_range" \
+      --data-urlencode "query={namespace=\"expense\", container=\"frontend\"} |= \"$tag\" | json" \
+      --data-urlencode "start=$((now - 300))000000000" --data-urlencode "end=${now}000000000" --data-urlencode limit=20 |
+      jq -r '.data.result[]?.values[]?[1]' | tr -d '\r')
+    static=$(jq -r 'select(.uri | startswith("/?")) | "[" + .trace_id + "]"' <<<"$lines" 2>/dev/null | head -n1)
+    health=$(jq -r 'select(.uri | startswith("/api/health/")) | "[" + .trace_id + "]"' <<<"$lines" 2>/dev/null | head -n1)
+    [ -n "$static" ] && [ -n "$health" ] && break
+    sleep 3
+  done
+  echo "nginx line for /?$tag: trace_id ${static:-(no line)}; for /api/health/ready?$tag: trace_id ${health:-(no line)}"
+  [ "$static" = "[]" ] && [ "$health" = "[]" ] || return 1
+  now=$(date +%s)
+  id=$(curl -s --max-time 10 -G "$l/loki/api/v1/query_range" \
+    --data-urlencode 'query={namespace="expense", container="frontend"} | json | uri =~ "/api/expenses.*" and trace_id != ""' \
+    --data-urlencode "start=$((now - 900))000000000" --data-urlencode "end=${now}000000000" --data-urlencode limit=1 |
+    jq -r '.data.result[0].values[0][1] // empty' | tr -d '\r' | jq -r '.trace_id // empty' 2>/dev/null)
+  [[ "$id" =~ ^[0-9a-f]{32}$ ]] || { echo "no nginx /api/expenses line with a trace_id in the last 15 min: send traffic first (k6 run -e DOMAIN=\$DOMAIN load/journey.js)"; return 1; }
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$t/api/traces/$id")
+  echo "nginx /api/expenses line: trace_id $id -> Tempo HTTP $code"
+  [ "$code" = 200 ]
+}
+
 # grafana_trace_links <grafana url>: every derived field of the Loki datasource, as Grafana really has
 # it (GET /api/datasources/uid/loki), links to the trace with url ${__value.raw}. An empty url means
 # a $ escape went missing (kps-values.yaml.tftpl): "View trace" then opens an empty Tempo query.
@@ -292,6 +327,13 @@ if [ "$MODE" = --live ]; then
       check "live: a sign-up through the ALB -> password.hash span of expense-backend in Tempo (eks-1.2.1)" signup_traced http://127.0.0.1:13200 "$DOMAIN"
     else
       fail "live: password.hash in Tempo: DOMAIN is not set (source /etc/profile.d/expense.sh)"
+    fi
+    # nginx logs a trace_id only for requests it traced (frontend.yaml, $traced): Loki port-forward
+    # from the logs section above (127.0.0.1:13100).
+    if [ -n "${DOMAIN:-}" ] && curl -s -o /dev/null --max-time 2 http://127.0.0.1:13100/ready; then
+      check "live: nginx lines: / and /api/health/ have trace_id \"\", an /api/expenses trace_id opens in Tempo" nginx_trace_ids http://127.0.0.1:13100 http://127.0.0.1:13200 "$DOMAIN"
+    else
+      fail "live: nginx trace_id lines: needs DOMAIN and the Loki port-forward (127.0.0.1:13100)"
     fi
   else
     fail "live: port-forward to svc/tempo (monitoring) on 127.0.0.1:13200"
@@ -539,6 +581,19 @@ check "logs: nginx location /api/health/ has otel_trace off, proxies to backend_
   cat "$1"
   grep -qE "^ *otel_trace off;" "$1" && grep -qE "^ *proxy_pass http://backend_api;" "$1" &&
     grep -qE "^ *proxy_set_header X-Request-ID \\\$request_id;" "$1" && ! grep -q otel_trace_context "$1"' _ "$WORK/health-location.conf"
+# The otel module fills $otel_trace_id for every request, traced or not: the log gets the id only
+# through the $traced maps, and every location that traces sets $traced 1 (no "trace not found").
+check "logs: nginx logs trace_id/span_id only for traced requests (\$traced maps; every otel_trace on sets \$traced 1)" bash -c '
+  yq "select(.kind == \"ConfigMap\" and .metadata.name == \"frontend-nginx\") | .data[\"default.conf\"]" k8s/expense/app/frontend.yaml >"$1"
+  grep -qF "\"trace_id\":\"\$log_trace_id\"" "$1" && grep -qF "\"span_id\":\"\$log_span_id\"" "$1" &&
+    ! grep -nE "^ *.\"(trace|span)_id\":\"\\\$otel_" "$1" &&
+    grep -qE "^ *map \\\$traced \\\$log_trace_id \{" "$1" && grep -qE "^ *map \\\$traced \\\$log_span_id \{" "$1" &&
+    grep -qE "^ *set \\\$traced \"\";" "$1" &&
+    [ "$(grep -cE "^ *otel_trace on;" "$1")" = "$(grep -cE "^ *set \\\$traced 1;" "$1")" ] &&
+    awk "/location \/api\/ \{/ { f = 1 } f && /set \\\$traced 1;/ { ok = 1 } f && /^ *\}/ { exit } END { exit !ok }" "$1"' _ "$WORK/nginx-traced.conf"
+# Drill T7 samples with $sampled: its snippet must change the maps too, or unsampled lines log a dead id.
+check "drills: T7 changes the trace-id maps to \"\$traced\$sampled\" (no id for unsampled requests)" \
+  grep -qF 'map "$traced$sampled"' drills/traces/T7-sampling.md
 
 # ---- 6. dashboards ------------------------------------------------------------------
 # Every query of every dashboard, Grafana variables replaced ($__rate_interval -> 5m,

@@ -35,7 +35,11 @@
 #
 # Since v1.4.0, the latency breakdown and trace correlation (owned by the app team):
 # - trace_id, span_id: this request's trace (Tempo), the same trace_id as the backend's line.
-#   EMPTY ("") when the request was not traced (static files, or not sampled: drill T7).
+#   EMPTY ("") when nginx did not export a span for the request (static files, /api/health/,
+#   /api/debug; drill T7: not sampled). The otel module fills $otel_trace_id for EVERY request,
+#   traced or not, so logging it directly gave static and health lines an id that Tempo never
+#   received: "View trace" -> "trace ... not found". $traced (set to 1 only where otel_trace is on)
+#   and the two maps below log the id only for requests nginx really traced.
 # - amzn_trace_id: the ALB's X-Amzn-Trace-Id ("Root=1-..."). AWS's own header, NOT a W3C trace
 #   context: logged (to find the ALB's access-log line, scripts/alb-request.sh), never used as the trace.
 # - upstream_connect_time / _header_time / _response_time: nginx -> backend connect, time to the first
@@ -66,6 +70,18 @@ data:
     # requests and tell nothing about the backend. location /api/ below turns it on.
     otel_trace off;
 
+    # The trace id in the log only where nginx exported the span (header comment). map is evaluated
+    # when the log line is written; $traced is set in the rewrite phase, long before. Drill T7 changes
+    # the key to "$traced$sampled" (and 1 -> 1on) so unsampled requests log no id either.
+    map $traced $log_trace_id {
+      1       $otel_trace_id;
+      default "";
+    }
+    map $traced $log_span_id {
+      1       $otel_span_id;
+      default "";
+    }
+
     # ---- Logging (owned by the app team). One JSON object per request, to stdout.
     # v1.3.0 fields + the latency breakdown + trace correlation (header comment).
     log_format json_access escape=json
@@ -75,8 +91,8 @@ data:
         '"x_forwarded_for":"$http_x_forwarded_for",'
         '"request_id":"$request_id",'
         '"amzn_trace_id":"$http_x_amzn_trace_id",'
-        '"trace_id":"$otel_trace_id",'
-        '"span_id":"$otel_span_id",'
+        '"trace_id":"$log_trace_id",'
+        '"span_id":"$log_span_id",'
         '"method":"$request_method",'
         '"uri":"$request_uri",'
         '"status":$status,'
@@ -110,6 +126,7 @@ data:
       root /usr/share/nginx/html;
       index index.html;
       access_log /dev/stdout json_access if=$loggable;
+      set $traced "";            # "1" only in the locations that have otel_trace on (location /api/)
 
       # The backend's debug routes (/api/debug/*: drill endpoints and the fault-injection API) are never
       # public: answered here, never proxied. Drills call the backend Service from inside the cluster.
@@ -126,6 +143,7 @@ data:
       location /api/ {
         # A root SERVER span for every API request: 100% in the lab (drill T7 samples 10%).
         otel_trace on;
+        set $traced 1;           # log this request's trace_id/span_id (maps above); keep it next to otel_trace
         # propagate = extract + inject: continue an incoming W3C traceparent if there is one (there
         # isn't from a browser), and send ours to the backend, which continues the same trace.
         otel_trace_context propagate;
