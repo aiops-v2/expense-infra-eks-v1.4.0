@@ -96,7 +96,13 @@ data:
     innodb_print_all_deadlocks             = ON
     # ---- Limits (small on purpose: the connection drills hit it quickly)
     max_connections                        = 50
-    # statement digests for mysqld-exporter (default ON in MySQL 8; set to make it explicit)
+    # ---- Memory: a known budget, not defaults. The container limit (StatefulSet below) is sized
+    # from these. Buffer pool 128M = MySQL's default, written down because D13 shrinks it at runtime
+    # and drills/db/restore-mysql.sh puts back exactly this value (134217728).
+    innodb_buffer_pool_size                = 128M
+    # statement digests for mysqld-exporter (default ON in MySQL 8; set to make it explicit). It costs
+    # memory: performance_schema allocates its tables (digests, events_statements_*) as it fills,
+    # roughly 100-200 MB on top of the buffer pool, per-connection buffers and the slow log.
     performance_schema                     = ON
 ---
 # StatefulSet: a fixed pod name (mysql-0) and a PVC per pod (data-mysql-0) that
@@ -163,12 +169,17 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
+          # Measured 2026-12-16 under the k6 journey, no drill: the working set climbed to 474-508 MiB
+          # and the container was OOMKilled at the old 512Mi limit three times (MySQLRestarted +
+          # PodOOMKilled, every DB drill reading turned to noise). Request 512Mi = the measured use,
+          # limit 1Gi = room for a warm buffer pool, performance_schema and 50 connections. A t3.medium
+          # node (4 GiB) still fits the request next to the rest.
           resources:
             requests:
               cpu: 100m
-              memory: 256Mi
-            limits:
               memory: 512Mi
+            limits:
+              memory: 1Gi
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql

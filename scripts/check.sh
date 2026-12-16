@@ -591,6 +591,16 @@ check "logs: nginx logs trace_id/span_id only for traced requests (\$traced maps
     grep -qE "^ *set \\\$traced \"\";" "$1" &&
     [ "$(grep -cE "^ *otel_trace on;" "$1")" = "$(grep -cE "^ *set \\\$traced 1;" "$1")" ] &&
     awk "/location \/api\/ \{/ { f = 1 } f && /set \\\$traced 1;/ { ok = 1 } f && /^ *\}/ { exit } END { exit !ok }" "$1"' _ "$WORK/nginx-traced.conf"
+# MySQL was OOMKilled at a 512Mi limit under normal load (474-508 MiB): limit 1Gi, request 512Mi,
+# and the buffer pool written down = the value restore-mysql.sh sets back after D13.
+check "mysql: container mysql request 512Mi / limit 1Gi; innodb_buffer_pool_size 128M = restore-mysql.sh (134217728)" bash -c '
+  f=k8s/expense/app/mysql.yaml
+  r=$(yq "select(.kind == \"StatefulSet\") | .spec.template.spec.containers[] | select(.name == \"mysql\") | .resources.requests.memory + \" \" + .resources.limits.memory" "$f")
+  echo "mysql memory request/limit: $r"
+  [ "$r" = "512Mi 1Gi" ] &&
+    yq "select(.kind == \"ConfigMap\" and .metadata.name == \"mysql-config\") | .data[]" "$f" | grep -qE "^innodb_buffer_pool_size +=  *128M$" &&
+    grep -q "innodb_buffer_pool_size = 134217728" drills/db/restore-mysql.sh &&
+    grep -q "PodOOMKilled" drills/README.md'
 # Drill T7 samples with $sampled: its snippet must change the maps too, or unsampled lines log a dead id.
 check "drills: T7 changes the trace-id maps to \"\$traced\$sampled\" (no id for unsampled requests)" \
   grep -qF 'map "$traced$sampled"' drills/traces/T7-sampling.md
