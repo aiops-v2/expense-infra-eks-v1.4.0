@@ -27,7 +27,7 @@ kubectl -n monitoring rollout status statefulset/loki
 
 | Expect | Where | ≈ |
 | --- | --- | --- |
-| `LokiDown` (critical, + e-mail) | #platform-alerts | 2–3 min after the scale-down |
+| `LokiDown` (critical, + e-mail) | #platform-alerts | 1–2 min after the scale-down (expected, confirm live) |
 | Alloy retries (connection errors, no 2xx) on every node | Platform → Logging pipeline → Alloy → "Send failures" | during the outage |
 | `LokiDown` resolves | #platform-alerts | 1–2 min after the restart |
 | The `?drill=l7-N` requests appear, at their original times: no gap | Explore `{namespace="expense", container="frontend"} \|= "drill=l7"` | a minute after the restart |

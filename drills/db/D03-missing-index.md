@@ -28,7 +28,7 @@ still needs it), reads all 300k rows of drill-user and sorts them. Note: the pag
 | the request's trace | slow-log line -> log details -> **TraceID (SQL)** | backend span -> long mysql2 span |
 | exemplar | Expense / Request journey -> DB query p99 -> dot -> View trace | the same kind of trace |
 | network gap | Expense / Request journey -> segments | backend->MySQL flat, MySQL big |
-| alerts | `MySQLSlowQueriesHigh`, `MySQLSlowQueryLogged`, `BackendDBTimeHigh` | #expense-alerts, 3-6 min |
+| alerts | `MySQLSlowQueriesHigh`, `MySQLSlowQueryLogged`, `BackendDBTimeHigh` | #expense-alerts, 2-3 min (expected, confirm live) |
 
 ## Explain
 

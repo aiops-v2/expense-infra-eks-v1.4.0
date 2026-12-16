@@ -15,7 +15,7 @@ drills/db/mysql-shell.sh -e "LOCK TABLES expenses WRITE; DO SLEEP(90); UNLOCK TA
 | --- | --- | --- |
 | MySQL server time jumps (statements wait for the table lock) | Expense / MySQL, Request journey | |
 | network gap flat | Request journey: backend->MySQL | |
-| alert | `BackendDBTimeHigh` -> **#expense-alerts**; no `DBNetworkGapHigh` | after ~5 min of slowness: repeat the lock if needed |
+| alert | `BackendDBTimeHigh` -> **#expense-alerts**; no `DBNetworkGapHigh` | after ~2-3 min of slowness (expected, confirm live): repeat the lock if needed |
 
 ## Explain
 

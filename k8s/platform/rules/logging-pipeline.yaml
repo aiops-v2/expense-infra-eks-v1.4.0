@@ -25,7 +25,8 @@ spec:
         # the target is gone completely (StatefulSet scaled to 0: drill L7).
         - alert: LokiDown
           expr: absent(up{job="loki", namespace="monitoring"} == 1)
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: platform, namespace: monitoring }
           annotations:
             summary: "Loki is down: no logs are stored, Explore and log alerts are blind"
@@ -37,7 +38,8 @@ spec:
             kube_daemonset_status_desired_number_scheduled{namespace="monitoring", daemonset="alloy"}
               - kube_daemonset_status_number_ready{namespace="monitoring", daemonset="alloy"}
             > 0
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: platform }
           annotations:
             summary: "Alloy is not Ready on {{ $value }} node(s): their pods' logs are not collected"
@@ -47,7 +49,8 @@ spec:
         # rate_limited (the whole tenant), line_too_long, stream_limit, too_far_behind ...
         - alert: LokiRejectingLogs
           expr: sum by (reason) (rate(loki_discarded_samples_total{job="loki", namespace="monitoring"}[5m])) > 0
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: warning, team: platform, namespace: monitoring }
           annotations:
             summary: "Loki rejects log lines: {{ $labels.reason }}"
@@ -56,7 +59,8 @@ spec:
         # Lines Alloy gave up on (after its retries) or could not queue: these never reach Loki.
         - alert: AlloyCannotSendLogs
           expr: sum by (node, reason) (rate(loki_write_dropped_entries_total{job="alloy", namespace="monitoring"}[5m])) > 0
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: platform, namespace: monitoring }
           annotations:
             summary: "Alloy on {{ $labels.node }} drops log lines: {{ $labels.reason }}"
@@ -67,7 +71,8 @@ spec:
         # object there is normal and counted the same way.
         - alert: LokiS3Errors
           expr: sum by (operation) (rate(loki_s3_request_duration_seconds_count{job="loki", namespace="monitoring", status_code!="200", operation!="S3.GetObject"}[5m])) > 0
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: critical, team: platform, namespace: monitoring }
           annotations:
             summary: "Loki's S3 calls fail: {{ $labels.operation }}"

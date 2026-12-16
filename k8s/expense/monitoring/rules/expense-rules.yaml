@@ -47,13 +47,13 @@ spec:
       rules:
         - record: job_route:http_requests:rate5m
           expr: sum by (job, route, method, status_code) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*"}[5m]))
-        - record: job:http_errors:ratio_rate5m
+        - record: job:http_errors:ratio_rate2m
           expr: |
-            (sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*", status_code=~"5.."}[5m])) or (sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*"}[5m])) * 0))
+            (sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*", status_code=~"5.."}[2m])) or (sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*"}[2m])) * 0))
             /
-            sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*"}[5m]))
-        - record: job:http_request_duration_seconds:p99_5m
-          expr: histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket{job="backend", route!~"unmatched|/api/health.*"}[5m])))
+            sum by (job) (rate(http_requests_total{job="backend", route!~"unmatched|/api/health.*"}[2m]))
+        - record: job:http_request_duration_seconds:p99_2m
+          expr: histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket{job="backend", route!~"unmatched|/api/health.*"}[2m])))
         - record: job:http_request_duration_seconds:p50_5m
           expr: histogram_quantile(0.50, sum by (job, le) (rate(http_request_duration_seconds_bucket{job="backend", route!~"unmatched|/api/health.*"}[5m])))
 
@@ -63,8 +63,8 @@ spec:
           expr: mysql_global_status_threads_connected / mysql_global_variables_max_connections
         - record: mysql:queries:rate5m
           expr: rate(mysql_global_status_questions[5m])
-        - record: mysql:slow_queries:rate5m
-          expr: rate(mysql_global_status_slow_queries[5m])
+        - record: mysql:slow_queries:rate2m
+          expr: rate(mysql_global_status_slow_queries[2m])
         # v1.4.0 (Changes 01). One series per job (one MySQL here).
         # Threads actually executing a statement right now (sleeping connections don't count;
         # the exporter's own scrape query is 1 of them).
@@ -94,11 +94,11 @@ spec:
             sum by (job) (rate(mysql_perf_schema_events_statements_total{job="mysql", schema="expense"}[5m]))
         # The backend's side of the pool (backend image eks-1.2.0): average wait for a connection,
         # and the share of the pool in use (all backend pods together).
-        - record: backend:db_pool_acquire_seconds:avg5m
+        - record: backend:db_pool_acquire_seconds:avg2m
           expr: |
-            sum by (job) (rate(db_pool_acquire_seconds_sum{job="backend"}[5m]))
+            sum by (job) (rate(db_pool_acquire_seconds_sum{job="backend"}[2m]))
             /
-            sum by (job) (rate(db_pool_acquire_seconds_count{job="backend"}[5m]))
+            sum by (job) (rate(db_pool_acquire_seconds_count{job="backend"}[2m]))
         - record: backend:db_pool_in_use:ratio
           expr: |
             sum by (job) (db_pool_connections{job="backend", state="in_use"})
@@ -238,7 +238,8 @@ spec:
       rules:
         - alert: AvailabilitySLOFastBurn
           expr: slo:availability:burn_rate1h > 14.4 and slo:availability:burn_rate5m > 14.4
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels:
             severity: critical
             team: expense
@@ -249,6 +250,7 @@ spec:
 
         - alert: AvailabilitySLOSlowBurn
           expr: slo:availability:burn_rate6h > 6 and slo:availability:burn_rate30m > 6
+          # for: 15m kept in class too: SLO maths: the slow-burn pair (6h/30m windows) is meant to be slow
           for: 15m
           labels:
             severity: warning
@@ -260,7 +262,8 @@ spec:
 
         - alert: LatencySLOFastBurn
           expr: slo:latency:burn_rate1h > 14.4 and slo:latency:burn_rate5m > 14.4
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels:
             severity: critical
             team: expense
@@ -271,6 +274,7 @@ spec:
 
         - alert: LatencySLOSlowBurn
           expr: slo:latency:burn_rate6h > 6 and slo:latency:burn_rate30m > 6
+          # for: 15m kept in class too: SLO maths: the slow-burn pair (6h/30m windows) is meant to be slow
           for: 15m
           labels:
             severity: warning
@@ -284,6 +288,7 @@ spec:
         # 30-day "budget exhausted" alert lives in the Mimir ruler.
         - alert: AvailabilitySLO15dOverBudget
           expr: slo:availability:burn_rate15d > 1
+          # for: 5m kept in class too: SLO maths: a 15-day budget does not change in minutes
           for: 5m
           labels:
             severity: warning
@@ -297,27 +302,30 @@ spec:
       rules:
         - alert: BackendDown
           expr: absent(up{job="backend"} == 1)
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: expense }
           annotations:
             summary: "No backend pod can be scraped (job backend)"
             description: "Prometheus has not scraped any healthy backend target for 2 minutes. Check `kubectl -n expense get pods -l app.kubernetes.io/name=backend`."
 
         - alert: BackendHighErrorRate
-          expr: job:http_errors:ratio_rate5m > 0.05
-          for: 5m
+          expr: job:http_errors:ratio_rate2m > 0.05
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "{{ $labels.job }}: {{ $value | humanizePercentage }} of requests fail with 5xx"
-            description: "More than 5 % of {{ $labels.job }} requests returned 5xx over the last 5 minutes."
+            description: "More than 5 % of {{ $labels.job }} requests returned 5xx over the last 2 minutes."
 
         - alert: BackendHighLatencyP99
-          expr: job:http_request_duration_seconds:p99_5m > 0.5
-          for: 10m
+          expr: job:http_request_duration_seconds:p99_2m > 0.5
+          # class value; production: for: 10m
+          for: 2m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "{{ $labels.job }}: p99 latency is {{ $value | humanizeDuration }}"
-            description: "The 99th percentile of {{ $labels.job }} request duration has been above 0.5 s for 10 minutes."
+            description: "The 99th percentile of {{ $labels.job }} request duration has been above 0.5 s (over 2 minutes) for 2 minutes."
 
         # Needs the mysqld-exporter sidecar (k8s/expense/app/mysql.yaml).
         - alert: MySQLDown
@@ -331,7 +339,8 @@ spec:
         # Needs the nginx-exporter sidecar (k8s/expense/app/frontend.yaml).
         - alert: NginxDown
           expr: nginx_up == 0
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: expense }
           annotations:
             summary: "nginx in {{ $labels.namespace }}/{{ $labels.pod }} is not answering stub_status"
@@ -339,7 +348,8 @@ spec:
 
         - alert: ProbeFailed
           expr: probe_success == 0
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: expense }
           annotations:
             summary: "Blackbox probe {{ $labels.probe }} fails ({{ $labels.instance }})"
@@ -347,6 +357,7 @@ spec:
 
         - alert: CertExpiringSoon
           expr: probe:ssl_cert_days_left < 14
+          # for: 1h kept in class too: days of warning; nothing to demo in class
           for: 1h
           labels: { severity: warning, team: expense }
           annotations:
@@ -355,6 +366,7 @@ spec:
 
         - alert: CertExpiringSoon
           expr: probe:ssl_cert_days_left < 7
+          # for: 1h kept in class too: days of warning; nothing to demo in class
           for: 1h
           labels: { severity: critical, team: expense }
           annotations:
@@ -370,7 +382,8 @@ spec:
       rules:
         - alert: MySQLConnectionsNearLimit
           expr: mysql:connections_used:ratio > 0.8
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "MySQL {{ $labels.pod }} uses {{ $value | humanizePercentage }} of max_connections"
@@ -391,7 +404,8 @@ spec:
         # Aborted_connects: failed logins (wrong password, unknown user, bad handshake).
         - alert: MySQLAuthFailures
           expr: sum by (job) (rate(mysql_global_status_aborted_connects[5m])) > 0.2
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "{{ $value | humanize }} failed MySQL logins per second"
@@ -403,7 +417,8 @@ spec:
         # t3.medium = 2 vCPU -> 2 x 2 = 4. More statements running at once than that = they queue for CPU or locks.
         - alert: MySQLThreadsRunningHigh
           expr: mysql:threads_running:max > 4
-          for: 3m
+          # class value; production: for: 3m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "{{ $value }} MySQL threads running at once"
@@ -430,7 +445,8 @@ spec:
             sum by (job) (rate(mysql_global_status_innodb_row_lock_waits[5m])) > 0
             and on (job)
             mysql:row_lock_wait_avg_seconds:rate5m > 1
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "Statements wait for row locks (average {{ $value | humanizeDuration }})"
@@ -455,7 +471,8 @@ spec:
             mysql:buffer_pool_hit:ratio5m < 0.95
             and on (job)
             sum by (job) (rate(mysql_global_status_innodb_buffer_pool_reads[5m])) > 50
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "Only {{ $value | humanizePercentage }} of InnoDB reads come from memory"
@@ -465,8 +482,9 @@ spec:
         # Slow_queries: statements that took longer than long_query_time (0.5 s, mysql-config).
         # The metric says HOW MANY; the slow log (MySQLSlowQueryLogged) says WHICH, with its trace.
         - alert: MySQLSlowQueriesHigh
-          expr: mysql:slow_queries:rate5m > 0.2
-          for: 3m
+          expr: mysql:slow_queries:rate2m > 0.2
+          # class value; production: for: 3m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "{{ $value | humanize }} slow MySQL queries per second (> 0.5 s)"
@@ -491,7 +509,8 @@ spec:
             max by (job, pod) (db_pool_waiting_requests{job="backend"}) > 0
             and on (job, pod)
             (max by (job, pod) (db_pool_connections{job="backend", state="in_use"}) >= on (job, pod) max by (job, pod) (db_pool_size{job="backend"}))
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: expense }
           annotations:
             summary: "Backend {{ $labels.pod }}: all DB connections busy, {{ $value }} requests waiting"
@@ -500,8 +519,9 @@ spec:
             traceql: '{ resource.service.name = "expense-backend" && kind = server && duration > 500ms }'
 
         - alert: BackendDBPoolWaitHigh
-          expr: backend:db_pool_acquire_seconds:avg5m > 0.1
-          for: 3m
+          expr: backend:db_pool_acquire_seconds:avg2m > 0.1
+          # class value; production: for: 3m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "Backend waits {{ $value | humanizeDuration }} on average for a DB connection"
@@ -512,7 +532,8 @@ spec:
         # db_errors_total has a fixed set of codes (backend src/metrics/db.js); other = anything else.
         - alert: BackendDBErrors
           expr: sum by (job, code) (rate(db_errors_total{job="backend"}[5m])) > 0.1
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "Backend DB errors: {{ $labels.code }} ({{ $value | humanize }}/s)"

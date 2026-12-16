@@ -16,7 +16,7 @@ drills/traces/netem.sh expense mysql-0 30
 | mysql2 spans +~30 ms each | Tempo | |
 | MySQL server time flat, backend->MySQL segment +30 ms | Expense / Request journey | |
 | exemplar on DB p99 -> trace | Request journey -> Exemplars | |
-| alert | `DBNetworkGapHigh` -> **#platform-alerts** | ~6-8 min |
+| alert | `DBNetworkGapHigh` -> **#platform-alerts** | ~3 min (expected, confirm live) |
 
 ## Explain
 

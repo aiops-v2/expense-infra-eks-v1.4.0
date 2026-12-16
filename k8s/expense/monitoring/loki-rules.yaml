@@ -41,15 +41,16 @@ data:
           # level="error" is structured metadata: Alloy (k8s/platform/alloy/config.alloy) copies the
           # JSON field "level" next to each line, so this needs no `| json`. The backend writes
           # level error for every request that ends in a 5xx: one line per failed request.
-          # More than 10 in 5 minutes = something is broken for users.
+          # More than 10 in 2 minutes = something is broken for users (class window; production: [5m]).
           - alert: BackendErrorLogsHigh
             expr: |
-              sum(count_over_time({namespace="expense", container="backend"} | level="error" [5m])) > 10
-            for: 2m
+              sum(count_over_time({namespace="expense", container="backend"} | level="error" [2m])) > 10
+            # class value; production: for: 2m
+            for: 1m
             labels: { severity: warning, team: expense, namespace: expense }
             annotations:
-              summary: "Backend logged {{ $value }} errors in 5 minutes"
-              description: "Requests that ended in a 5xx. `err_code` says why (ENOTFOUND / ECONNREFUSED = database, ER_... = SQL); `route` says where. By route: sum by (route) (count_over_time({namespace=\"expense\", container=\"backend\"} | json | level=\"error\" [5m]))"
+              summary: "Backend logged {{ $value }} errors in 2 minutes"
+              description: "Requests that ended in a 5xx. `err_code` says why (ENOTFOUND / ECONNREFUSED = database, ER_... = SQL); `route` says where. By route: sum by (route) (count_over_time({namespace=\"expense\", container=\"backend\"} | json | level=\"error\" [2m]))"
               logql: '{namespace="expense", container="backend"} | level="error"'
 
           # The backend's requests fail to reach MySQL, read from the JSON field err.code (err_code
@@ -73,11 +74,12 @@ data:
           # same stream.
           - alert: FrontendServing5xx
             expr: |
-              sum(count_over_time({namespace="expense", container="frontend"} | json | __error__="" | status >= 500 [5m])) > 20
-            for: 2m
+              sum(count_over_time({namespace="expense", container="frontend"} | json | __error__="" | status >= 500 [2m])) > 20
+            # class value; production: for: 2m
+            for: 1m
             labels: { severity: warning, team: expense, namespace: expense }
             annotations:
-              summary: "Frontend answered {{ $value }} requests with 5xx in 5 minutes"
+              summary: "Frontend answered {{ $value }} requests with 5xx in 2 minutes"
               description: "nginx returned 5xx: 502/504 = the backend is unreachable or too slow (`upstream_status` in the line), 500 = the backend's own error. Compare with BackendErrorLogsHigh."
               logql: '{namespace="expense", container="frontend"} | json | __error__="" | status >= 500'
 

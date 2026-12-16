@@ -30,11 +30,12 @@ spec:
         - alert: BackendDBTimeHigh
           expr: |
             (
-              sum(rate(mysql_perf_schema_events_statements_seconds_total{job="mysql", schema="expense"}[5m]))
+              sum(rate(mysql_perf_schema_events_statements_seconds_total{job="mysql", schema="expense"}[2m]))
               /
-              sum(rate(mysql_perf_schema_events_statements_total{job="mysql", schema="expense"}[5m]))
+              sum(rate(mysql_perf_schema_events_statements_total{job="mysql", schema="expense"}[2m]))
             ) > 0.050
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: expense }
           annotations:
             summary: "MySQL spends {{ $value | humanizeDuration }} per statement (schema expense)"

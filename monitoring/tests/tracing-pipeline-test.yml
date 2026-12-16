@@ -44,9 +44,9 @@ tests:
       - series: 'otelcol_exporter_send_failed_spans_total{job="alloy", namespace="monitoring", node="ip-10-20-1-10", component_id="otelcol.exporter.otlp.tempo", error_type="Unavailable", error_permanent="false"}'
         values: '0 0 0 0 0 0 0 20 40 60 80 100 120 140 160 180'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 2m
         alertname: TempoDown
-        exp_alerts: [] # pending
+        exp_alerts: [] # target gone at minute 2: pending (for: 1m, class value), firing from 3m
       - eval_time: 5m
         alertname: TempoDown
         exp_alerts:
@@ -55,9 +55,9 @@ tests:
               summary: "Tempo is down: new traces are being lost"
               description: "No Tempo target is up. Alloy retries for ~5 minutes, then drops the spans: unlike logs, that window cannot be filled in later. `kubectl -n monitoring get pods -l app.kubernetes.io/name=tempo` and `kubectl -n monitoring logs statefulset/tempo --tail=50`"
               dashboard: /d/tracing-pipeline
-      - eval_time: 5m
+      - eval_time: 2m
         alertname: AlloyCannotSendSpans
-        exp_alerts: [] # queue > 0 for 3m: pending
+        exp_alerts: [] # queue > 0 from minute 2: pending (for: 1m, class value), firing from 3m
       - eval_time: 8m
         alertname: AlloyCannotSendSpans
         exp_alerts:
@@ -93,9 +93,9 @@ tests:
       - series: 'tempo_discarded_spans_total{job="tempo", namespace="monitoring", reason="rate_limited", tenant="single-tenant"}'
         values: '0x15'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 1m
         alertname: TempoDiscardingSpans
-        exp_alerts: []
+        exp_alerts: [] # first rate at minute 1: pending (for: 1m, class value)
       - eval_time: 12m
         alertname: TempoDiscardingSpans
         exp_alerts:

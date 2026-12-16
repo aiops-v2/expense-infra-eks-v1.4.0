@@ -31,7 +31,7 @@ drills/db/app-as-drill-user.sh update 40
 | backend `ER_LOCK_WAIT_TIMEOUT` | `{namespace="expense", container="backend"} \| json \| err_code="ER_LOCK_WAIT_TIMEOUT"` | after 50 s each |
 | trace | Tempo: mysql2 UPDATE span ~50 s, then error | |
 | who blocks | `drills/db/mysql-shell.sh -e "SELECT * FROM sys.innodb_lock_waits\G"` | the terminal-1 thread |
-| alerts | `MySQLRowLockWaits`, `BackendDBErrors` (ER_LOCK_WAIT_TIMEOUT) | #expense-alerts, 3-4 min |
+| alerts | `MySQLRowLockWaits`, `BackendDBErrors` (ER_LOCK_WAIT_TIMEOUT) | #expense-alerts, 2-3 min (expected, confirm live) |
 
 ## Explain
 

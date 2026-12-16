@@ -17,7 +17,7 @@ drills/db/drill-curl.sh "/api/debug/cpu?ms=800" 200 GET 1
 | `responseTime` high, `db_ms` ~0 | backend log | |
 | backend span long, no children | Tempo | |
 | journey | Expense / Request journey | "backend code" grows, DB segments flat |
-| alerts | `ContainerCPUThrottled` (v1.3) if it runs ~6 min | #expense-alerts |
+| alerts | `ContainerCPUThrottled` (v1.3) if it runs ~2-3 min (expected, confirm live) | #expense-alerts |
 
 ## Explain
 

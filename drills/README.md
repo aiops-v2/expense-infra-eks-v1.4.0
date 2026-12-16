@@ -14,25 +14,27 @@ the **right channel** (the namespace's owner), and it resolves after the undo.
 - Every object has the label `drill: "true"`, a name `drill-<nn>-<name>` and small requests,
   so the cleanup below finds them all.
 - Times are from applying the file to the Slack message: the alert's `for:` + the
-  Alertmanager `group_wait` (30s). Check them on your cluster and correct this table if they differ.
+  Alertmanager `group_wait` (10s). Class values: most `for:` are 1m, so a break shows within about
+  2-3 minutes (README "Class timing vs production timing"). They are expected, not measured: confirm
+  them live on your cluster and correct the tables if they differ.
 
 ## What to expect
 
 | Drill | What it does | Expected alert(s) | Channel | ≈ fires |
 | --- | --- | --- | --- | --- |
-| [01-crashloop.yaml](01-crashloop.yaml) | Deployment busybox: `echo starting; sleep 5; echo "FATAL: DB_URL not set"; exit 1` | PodCrashLooping (later also DeploymentReplicasMismatch) | #expense-alerts | 2–3 min |
-| [02-image-pull.yaml](02-image-pull.yaml) | image `joindevops/expense-backend:no-such-tag` | PodImagePullFailing | #expense-alerts | 2–3 min |
-| [03-oomkilled.yaml](03-oomkilled.yaml) | `polinux/stress --vm 1 --vm-bytes 150M --vm-hang 0`, limit 64Mi | PodOOMKilled, then PodCrashLooping | #expense-alerts | 1 / 3 min |
-| [04-missing-secret-key.yaml](04-missing-secret-key.yaml) | env from Secret `mysql-credentials` key `DOES_NOT_EXIST` | PodContainerConfigError | #expense-alerts | 2–3 min |
-| [05-unschedulable.yaml](05-unschedulable.yaml) | cpu request `16` | PodUnschedulable | #expense-alerts | 2–3 min |
-| [06-readiness-fail.yaml](06-readiness-fail.yaml) | nginx ×2, readinessProbe `GET /not-here` | PodNotReady, DeploymentReplicasMismatch | #expense-alerts | 3–4 min |
-| [07-scale-backend-zero.md](07-scale-backend-zero.md) | `kubectl -n expense scale deploy/backend --replicas=0` | DeploymentScaledToZero, BackendDown (critical → e-mail), ProbeFailed | #expense-alerts | 1–3 min |
-| [08-mysql-down.md](08-mysql-down.md) | `kubectl -n expense scale statefulset/mysql --replicas=0` | StatefulSetScaledToZero, MySQLDown (critical), backend PodNotReady, DeploymentReplicasMismatch, ProbeFailed | #expense-alerts | 1–4 min |
+| [01-crashloop.yaml](01-crashloop.yaml) | Deployment busybox: `echo starting; sleep 5; echo "FATAL: DB_URL not set"; exit 1` | PodCrashLooping (later also DeploymentReplicasMismatch) | #expense-alerts | 1–2 min |
+| [02-image-pull.yaml](02-image-pull.yaml) | image `joindevops/expense-backend:no-such-tag` | PodImagePullFailing | #expense-alerts | 1–2 min |
+| [03-oomkilled.yaml](03-oomkilled.yaml) | `polinux/stress --vm 1 --vm-bytes 150M --vm-hang 0`, limit 64Mi | PodOOMKilled, then PodCrashLooping | #expense-alerts | 1 / 2 min |
+| [04-missing-secret-key.yaml](04-missing-secret-key.yaml) | env from Secret `mysql-credentials` key `DOES_NOT_EXIST` | PodContainerConfigError | #expense-alerts | 1–2 min |
+| [05-unschedulable.yaml](05-unschedulable.yaml) | cpu request `16` | PodUnschedulable | #expense-alerts | 1–2 min |
+| [06-readiness-fail.yaml](06-readiness-fail.yaml) | nginx ×2, readinessProbe `GET /not-here` | PodNotReady, DeploymentReplicasMismatch | #expense-alerts | 1–2 min |
+| [07-scale-backend-zero.md](07-scale-backend-zero.md) | `kubectl -n expense scale deploy/backend --replicas=0` | DeploymentScaledToZero, BackendDown (critical → e-mail), ProbeFailed | #expense-alerts | 1–2 min |
+| [08-mysql-down.md](08-mysql-down.md) | `kubectl -n expense scale statefulset/mysql --replicas=0` | StatefulSetScaledToZero, MySQLDown (critical), backend PodNotReady, DeploymentReplicasMismatch, ProbeFailed | #expense-alerts | 1–2 min |
 | [09-job-failed.yaml](09-job-failed.yaml) | Job busybox `exit 1`, `backoffLimit: 1` | JobFailed | #expense-alerts | ~1 min |
-| [10-pvc-pending.yaml](10-pvc-pending.yaml) | PVC `storageClassName: gp3-typo` + Deployment mounting it | PodUnschedulable, PVCPending (later also DeploymentReplicasMismatch) | #expense-alerts | 2–5 min |
-| [11-cpu-throttled.yaml](11-cpu-throttled.yaml) | `polinux/stress --cpu 1`, cpu limit 100m | ContainerCPUThrottled | #expense-alerts | 6–7 min |
-| [12-memory-near-limit.yaml](12-memory-near-limit.yaml) | `polinux/stress --vm 1 --vm-bytes 58M --vm-hang 0`, limit 64Mi | ContainerMemoryNearLimit | #expense-alerts | 6–7 min |
-| [13-unowned-namespace.yaml](13-unowned-namespace.yaml) | Namespace `sandbox-a` **without** `team` + the 01 crash loop in it | NamespaceWithoutOwner, PodCrashLooping (no team) | #platform-alerts | 2–3 min |
+| [10-pvc-pending.yaml](10-pvc-pending.yaml) | PVC `storageClassName: gp3-typo` + Deployment mounting it | PodUnschedulable, PVCPending (later also DeploymentReplicasMismatch) | #expense-alerts | 1–2 min |
+| [11-cpu-throttled.yaml](11-cpu-throttled.yaml) | `polinux/stress --cpu 1`, cpu limit 100m | ContainerCPUThrottled | #expense-alerts | 2–3 min |
+| [12-memory-near-limit.yaml](12-memory-near-limit.yaml) | `polinux/stress --vm 1 --vm-bytes 58M --vm-hang 0`, limit 64Mi | ContainerMemoryNearLimit | #expense-alerts | 1–2 min |
+| [13-unowned-namespace.yaml](13-unowned-namespace.yaml) | Namespace `sandbox-a` **without** `team` + the 01 crash loop in it | NamespaceWithoutOwner, PodCrashLooping (no team) | #platform-alerts | 1–2 min |
 | [14-cluster-wide.md](14-cluster-wide.md) | `01` + `13` + the same crash loop in a second unowned namespace `sandbox-b` ([14-sandbox-b.yaml](14-sandbox-b.yaml)) | each owner its own; then ClusterWideImpact `[INCIDENT]` + platform e-mail | #expense-alerts, #platform-alerts | +1–2 min |
 | [15-node-down.md](15-node-down.md) | Terminate the worker node **not** running `mysql-0` | NodeNotReady `[INCIDENT]` + e-mail; pod alerts on that node inhibited; BackendDown / SLO to #expense-alerts **only if** the app is really hurt | #platform-alerts | 1–2 min; node replaced in 3–5 min |
 
@@ -82,10 +84,10 @@ metric alerts: the expense team's LogQL rules carry `team: expense, namespace: e
 | [L1-watch.md](logs/L1-watch.md) | `kubectl proxy` + `curl -sN '.../pods?watch=1'`; delete a backend pod | list + watch; a chunked HTTP answer; events only on change | ADDED/MODIFIED/DELETED at once, silence otherwise | - |
 | [L2-files-on-node.md](logs/L2-files-on-node.md) | `kubectl debug node/<node>`: `ls /host/var/log/pods/...`; drill 01, list again | one file per container (frontend pod: `frontend` + `nginx-exporter`); `0.log`, `1.log` ... per restart; the UID in the folder name | as described | - |
 | [L3-pod-replaced.md](logs/L3-pod-replaced.md) | note a backend pod, delete it, `kubectl logs <old>` fails | logs outlive pods; restart vs replacement | Explore shows the old pod's lines, including its `SIGTERM received ...` / `shutdown complete` messages | - |
-| [L4-noisy-stream.yaml](logs/L4-noisy-stream.yaml) | pod `drill-l4-noisy` writes ~2.5 MB/s (cpu limit 200m) | per-stream limit, HTTP 429, retries | `LokiRejectingLogs` (reason `per_stream_rate_limit`); other logs keep flowing | #platform-alerts, 3–4 min |
+| [L4-noisy-stream.yaml](logs/L4-noisy-stream.yaml) | pod `drill-l4-noisy` writes ~2.5 MB/s (cpu limit 200m) | per-stream limit, HTTP 429, retries | `LokiRejectingLogs` (reason `per_stream_rate_limit`); other logs keep flowing | #platform-alerts, 1–2 min |
 | [L5-drop-rules.md](logs/L5-drop-rules.md) | frontend and backend: no probe lines; pod `drill-l5-probe-noise` | drop at the source (nginx `if=$loggable`, the backend's pino-http) vs in the pipeline (Alloy `stage.drop`, counted by reason) | Logging pipeline → "Lines dropped/s by reason": `health_checks` | - |
 | [L6-mysql-down-logs.md](logs/L6-mysql-down-logs.md) | sign-in loop + scale mysql to 0; Explore `\| json \| err_code != ""` | metrics + logs; `err_code="ENOTFOUND"` as a field (headless Service with 0 pods: no address) | `MySQLDown` and `BackendCannotReachMySQL` (then `BackendErrorLogsHigh`, `FrontendServing5xx`) | #expense-alerts, 1–3 min |
-| [L7-loki-down.md](logs/L7-loki-down.md) | scale Loki to 0 for 3 min, scale back | Alloy keeps its position and retries | `LokiDown`; after the restart the gap fills in Explore | #platform-alerts, 2–3 min |
+| [L7-loki-down.md](logs/L7-loki-down.md) | scale Loki to 0 for 3 min, scale back | Alloy keeps its position and retries | `LokiDown`; after the restart the gap fills in Explore | #platform-alerts, 1–2 min |
 | [L8-formats.md](logs/L8-formats.md) | the same "5xx" question as `\|= " 502 "` vs `\| json \| status >= 500`; `\| json \| __error__!=""`; MySQL with `\| pattern` | why structured logs; mixed streams; parsing what you can't change | the plain-text filter matches the wrong lines, the JSON one doesn't | - |
 | [L9-follow-one-request.md](logs/L9-follow-one-request.md) | take `request_id` from a frontend JSON line (or the `X-Request-ID` response header), search `{namespace="expense"} \|= "<id>"` | one request across two hops, joined by nginx's `$request_id` | two lines, frontend and backend, same id | - |
 
@@ -136,7 +138,7 @@ Times: check them on your cluster and correct this table.
 | [T1-first-trace.md](traces/T1-first-trace.md) | add an expense, find its trace | spans, kinds, attributes, k8s.* resource from Alloy | nginx SERVER -> backend SERVER -> handler -> mysql2 CLIENT | - |
 | [T2-follow-one-request.md](traces/T2-follow-one-request.md) | DevTools headers -> Loki -> trace -> logs -> `scripts/alb-request.sh` | every hop, every id | the numbers add up (§ breakdown) | - |
 | [T3-broken-propagation.md](traces/T3-broken-propagation.md) | `proxy_set_header traceparent "";` instead of `propagate` | context not passed | two traces per request | - |
-| [T4-db-network-delay.md](traces/T4-db-network-delay.md) | `netem.sh expense mysql-0 30` | network vs DB | mysql2 spans +30 ms, server time flat, `DBNetworkGapHigh` | #platform-alerts, 6-8 min |
+| [T4-db-network-delay.md](traces/T4-db-network-delay.md) | `netem.sh expense mysql-0 30` | network vs DB | mysql2 spans +30 ms, server time flat, `DBNetworkGapHigh` | #platform-alerts, ~3 min |
 | [T5-db-server-slow.md](traces/T5-db-server-slow.md) | `LOCK TABLES expenses WRITE; DO SLEEP(90)` under load | same symptom, other owner | server time up, gap flat, `BackendDBTimeHigh` | #expense-alerts |
 | [T6-backend-network-delay.md](traces/T6-backend-network-delay.md) | `netem.sh expense <frontend-pod> 40 <backend ClusterIP>` | nginx -> backend hop | nginx span - backend span ≈ 40 ms, `upstream_connect_time` up | - |
 | [T7-sampling.md](traces/T7-sampling.md) | `split_clients` 10 % + `otel_trace $sampled` | head sampling | ~10 % of traces, fewer exemplars, the error trace likely missing | - |

@@ -10,8 +10,8 @@ kubectl -n expense scale deploy/backend --replicas=0
 | Expect | Where | About |
 | --- | --- | --- |
 | `DeploymentScaledToZero` (warning) | #expense-alerts | 1-2 min |
-| `BackendDown` (critical): no backend target to scrape | #expense-alerts + e-mail to `alert_email_expense` | 2-3 min |
-| `ProbeFailed` (critical) for probes `app_ready` and `backend_svc` | #expense-alerts + e-mail | 2-3 min |
+| `BackendDown` (critical): no backend target to scrape | #expense-alerts + e-mail to `alert_email_expense` | 1-2 min (expected, confirm live) |
+| `ProbeFailed` (critical) for probes `app_ready` and `backend_svc` | #expense-alerts + e-mail | 1-2 min (expected, confirm live) |
 
 Watch:
 

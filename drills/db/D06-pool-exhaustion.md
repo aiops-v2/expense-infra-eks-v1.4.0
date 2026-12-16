@@ -19,7 +19,7 @@ kubectl apply -f k8s/expense/loadtest/k6-spike.yaml
 | MySQL connections | Expense / MySQL -> Connections used | **low** (4) |
 | backend log | `db_wait_ms` high, `db_ms` small | Expense / Request journey -> pool wait segment |
 | trace | backend span with a **gap before** the mysql2 span | |
-| alerts | `BackendDBPoolExhausted` (critical), `BackendDBPoolWaitHigh` | #expense-alerts, 3-5 min |
+| alerts | `BackendDBPoolExhausted` (critical), `BackendDBPoolWaitHigh` | #expense-alerts, 2-3 min (expected, confirm live) |
 
 ## Explain
 

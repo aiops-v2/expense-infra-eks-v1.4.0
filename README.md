@@ -300,6 +300,17 @@ spans. Links:
 - Prometheus: `traces_service_graph_request_total` and `traces_spanmetrics_calls_total` return series.
 - DevTools → Network → an `/api/` response has `Server-Timing`, `X-Request-ID`, `X-Amzn-Trace-Id`.
 
+### Class timing vs production timing
+
+The alert timings are set for a live class: every break should reach Slack within about 2-3 minutes and
+`[RESOLVED]` about as fast after the undo. Most alerting rules have `for: 1m` (the slow ones `for: 2m`), the
+drill alerts built on an average or a ratio use 2-minute windows (`…:avg2m`, `…:ratio_rate2m`, `…:p99_2m`,
+`…:rate2m`), and Alertmanager waits `group_wait: 10s`, `group_interval: 1m`. In production these make alerts
+noisy: a short blip pages someone. Each changed rule keeps its production value in a comment
+(`# class value; production: for: <old>`), and the Alertmanager configs name theirs (30s / 5m). Kept as they
+were: the SLO slow burn (15m) and the 15-day budget alert (their windows are the SLO maths) and
+`CertExpiringSoon` (1h). `scripts/check.sh` fails if any other rule waits longer than 2m.
+
 ### Grafana password
 
 Grafana reads `admin-password` from Secret `grafana-admin` only when it creates its database, and that database

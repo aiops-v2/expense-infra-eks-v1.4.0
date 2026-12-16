@@ -16,7 +16,7 @@ done
 | --- | --- | --- |
 | threads running 7 | Expense / MySQL -> Threads running | |
 | processlist seconds by state (`user_sleep`) | Expense / MySQL -> Long-running statements | climbing |
-| alerts | `MySQLThreadsRunningHigh` (3 min), `MySQLLongRunningQuery` (after 60 s) | #expense-alerts |
+| alerts | `MySQLThreadsRunningHigh` (1-2 min (expected, confirm live)), `MySQLLongRunningQuery` (after 60 s) | #expense-alerts |
 
 ## Explain
 

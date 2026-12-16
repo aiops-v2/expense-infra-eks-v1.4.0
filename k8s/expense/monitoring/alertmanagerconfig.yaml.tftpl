@@ -25,8 +25,9 @@ spec:
   route:
     receiver: expense-slack
     groupBy: [alertname, namespace]
-    groupWait: 30s
-    groupInterval: 2m
+    # Class values (README "Class timing vs production timing"); production: groupWait 30s, groupInterval 5m.
+    groupWait: 10s
+    groupInterval: 1m
     repeatInterval: 4h
     routes:
       - matchers:

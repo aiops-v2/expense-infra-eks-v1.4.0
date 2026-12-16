@@ -1,5 +1,5 @@
 # Drill 12: holds 58M under a 64Mi limit: above 90 %, but not killed.
-# Expect: ContainerMemoryNearLimit in #expense-alerts after 6-7 min.
+# Expect: ContainerMemoryNearLimit in #expense-alerts after ~1-2 min (for: 1m; expected, confirm live).
 # Look:   kubectl -n expense top pod drill-12-memory-near-limit
 #         Grafana Platform / Pod health, "Memory working set / limit %"
 # Undo:   kubectl delete -f drills/12-memory-near-limit.yaml

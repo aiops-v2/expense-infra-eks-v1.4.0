@@ -61,9 +61,9 @@ shows a different code, add it there. Take one `request_id` from these lines int
 | --- | --- | --- | --- |
 | `MySQLDown` (critical, + e-mail) | Prometheus (`mysql_up` gone) | #expense-alerts | 1–2 min |
 | `BackendCannotReachMySQL` (critical, + e-mail; Slack shows the LogQL) | Loki ruler (backend `err_code`) | #expense-alerts | 2–3 min |
-| `BackendErrorLogsHigh` (warning) | Loki ruler (`level="error"`, > 10 in 5 min) | #expense-alerts | 3–4 min |
-| `FrontendServing5xx` (warning) | Loki ruler (frontend JSON `status >= 500`) | #expense-alerts | 3–4 min |
-| `StatefulSetScaledToZero`, `ProbeFailed`, backend `PodNotReady` ... | Prometheus (drill 08) | #expense-alerts | 1–4 min |
+| `BackendErrorLogsHigh` (warning) | Loki ruler (`level="error"`, > 10 in 2 min) | #expense-alerts | 2–3 min (expected, confirm live) |
+| `FrontendServing5xx` (warning) | Loki ruler (frontend JSON `status >= 500`) | #expense-alerts | 2–3 min (expected, confirm live) |
+| `StatefulSetScaledToZero`, `ProbeFailed`, backend `PodNotReady` ... | Prometheus (drill 08) | #expense-alerts | 1–2 min (expected, confirm live) |
 
 `BackendCannotReachMySQL` needs requests: without the loop the backend logs nothing (its probes
 are not logged) and only the metric alerts fire. After the first ~30 s the backend gets no more traffic,

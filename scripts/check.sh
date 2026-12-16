@@ -104,7 +104,7 @@ route_tests() {
 # One scenario: two causes fire (MySQLDown, MySQLConnectionsRefused) with their effects, plus alerts
 # that must NOT be muted (another namespace, an unrelated alert). expected|labels; expected = inhibited
 # or active. A local Alertmanager evaluates the real config: nothing is sent (no receiver is reached
-# within the few seconds it runs; group_wait is 30s).
+# within the ~3 seconds it runs; group_wait is 10s).
 INHIBIT_TESTS='active|alertname=MySQLDown namespace=expense team=expense severity=critical
 active|alertname=MySQLConnectionsRefused namespace=expense team=expense severity=critical
 inhibited|alertname=BackendDBErrors namespace=expense team=expense severity=warning code=ER_CON_COUNT_ERROR
@@ -416,6 +416,14 @@ check "rules: promtool check rules" promtool check rules \
   monitoring/tests/rendered/tracing-pipeline.yaml monitoring/tests/rendered/latency-ownership.yaml
 check "rules: promtool test rules (expense-rules, expense-mysql, pod-health, logging-pipeline, tracing-pipeline, latency-ownership)" bash -c \
   'cd monitoring/tests && promtool test rules expense-rules-test.yml expense-mysql-test.yml pod-health-test.yml logging-pipeline-test.yml tracing-pipeline-test.yml latency-ownership-test.yml'
+# Class timing (README "Class timing vs production timing"): every alert fires within ~2-3 minutes.
+# Only the SLO maths and the certificate may wait longer than 2m.
+check "rules: no alerting rule (Prometheus or Loki) has for: longer than 2m, except SLO slow burn, 15d budget, CertExpiringSoon" bash -c "
+  long=\"\$( { yq ea '.groups[].rules[] | select(has(\"alert\")) | .alert + \" \" + (.for // \"0m\")' monitoring/tests/rendered/*.yaml
+             yq '.data[]' k8s/expense/monitoring/loki-rules.yaml | yq '.groups[].rules[] | select(has(\"alert\")) | .alert + \" \" + (.for // \"0m\")'; } |
+    grep -v '^---' | grep -vE '^(AvailabilitySLOSlowBurn|LatencySLOSlowBurn|AvailabilitySLO15dOverBudget|CertExpiringSoon) ' |
+    awk '{ v = \$2; n = v + 0; if (v ~ /h\$/) n *= 60; if (v ~ /s\$/) n /= 60; if (n > 2) print }')\" &&
+  [ -z \"\$long\" ] || { echo \"for: longer than 2m: \$long\"; exit 1; }"
 check "rules: every alert has a team label (platform rules: namespace monitoring on the tracing/latency ones)" bash -c "
   bad=\"\$(yq ea '[.groups[].rules[] | select(has(\"alert\")) | select(.labels.team == null and (.expr | test(\"namespace:team:info\") | not)) | .alert] | join(\" \")' monitoring/tests/rendered/*.yaml)\" &&
   [ -z \"\$bad\" ] || { echo \"no team: \$bad\"; exit 1; }"

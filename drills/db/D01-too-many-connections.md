@@ -23,7 +23,7 @@ kubectl apply -f k8s/expense/loadtest/k6-smoke.yaml     # some traffic so the ba
 | `db_errors_total{code="ER_CON_COUNT_ERROR"}` | Expense / MySQL -> DB errors by code | > 0 |
 | backend log | Explore `{namespace="expense", container="backend"} \| json \| err_code="ER_CON_COUNT_ERROR"` | lines |
 | traces | Explore -> Tempo `{ resource.service.name = "expense-backend" && status = error }` | error on the backend SERVER span (no mysql2 span: the pool never got a connection) |
-| alerts | `MySQLConnectionsRefused` (critical, + e-mail), `MySQLConnectionsNearLimit` and `BackendDBErrors` **inhibited** | #expense-alerts, 1-3 min |
+| alerts | `MySQLConnectionsRefused` (critical, + e-mail), `MySQLConnectionsNearLimit` and `BackendDBErrors` **inhibited** | #expense-alerts, 1-2 min (expected, confirm live) |
 
 ## Explain
 

@@ -32,23 +32,24 @@ spec:
     - name: latency_ownership
       rules:
         # Average client-side time per query, seconds.
-        - record: expense:db_query_client_seconds:avg5m
+        - record: expense:db_query_client_seconds:avg2m
           expr: |
-            sum(rate(db_query_duration_seconds_sum{namespace="expense", job="backend"}[5m]))
+            sum(rate(db_query_duration_seconds_sum{namespace="expense", job="backend"}[2m]))
             /
-            sum(rate(db_query_duration_seconds_count{namespace="expense", job="backend"}[5m]))
+            sum(rate(db_query_duration_seconds_count{namespace="expense", job="backend"}[2m]))
         # Average server-side time per statement, seconds (parse + execute + lock wait, no network).
-        - record: expense:db_statement_server_seconds:avg5m
+        - record: expense:db_statement_server_seconds:avg2m
           expr: |
-            sum(rate(mysql_perf_schema_events_statements_seconds_total{namespace="expense", job="mysql", schema="expense"}[5m]))
+            sum(rate(mysql_perf_schema_events_statements_seconds_total{namespace="expense", job="mysql", schema="expense"}[2m]))
             /
-            sum(rate(mysql_perf_schema_events_statements_total{namespace="expense", job="mysql", schema="expense"}[5m]))
+            sum(rate(mysql_perf_schema_events_statements_total{namespace="expense", job="mysql", schema="expense"}[2m]))
 
         # 20 ms: inside one VPC a round trip is 0.1-2 ms. 20 ms of extra time per query is a path
         # problem (drill T4: netem delay on the mysql pod), not a slow query.
         - alert: DBNetworkGapHigh
-          expr: (expense:db_query_client_seconds:avg5m - expense:db_statement_server_seconds:avg5m) > 0.020
-          for: 5m
+          expr: (expense:db_query_client_seconds:avg2m - expense:db_statement_server_seconds:avg2m) > 0.020
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: platform, namespace: monitoring }
           annotations:
             summary: "expense app (expense/backend -> expense/mysql-0): the network path adds {{ $value | humanizeDuration }} per query"

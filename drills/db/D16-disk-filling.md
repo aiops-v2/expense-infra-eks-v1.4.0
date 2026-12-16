@@ -15,7 +15,7 @@ kubectl -n expense exec mysql-0 -c mysql -- fallocate -l 4G /var/lib/mysql/drill
 | Signal | Where | Expected |
 | --- | --- | --- |
 | PVC used % | Expense / MySQL -> Data volume used %; Platform / Pod health | > 85 % |
-| alerts | `PVCAlmostFull` (team expense via the namespace label) | #expense-alerts, 2-4 min (kubelet stats refresh ~1 min) |
+| alerts | `PVCAlmostFull` (team expense via the namespace label) | #expense-alerts, 1-3 min (kubelet stats refresh ~1 min) (expected, confirm live) |
 
 ## Explain
 

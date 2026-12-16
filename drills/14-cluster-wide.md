@@ -12,8 +12,8 @@ kubectl apply -f drills/14-sandbox-b.yaml         # sandbox-b  (no owner)
 
 | Expect | Where | About |
 | --- | --- | --- |
-| `PodCrashLooping` in expense | #expense-alerts | 2-3 min |
-| `PodCrashLooping` in sandbox-a and sandbox-b, `NamespaceWithoutOwner` ×2 | #platform-alerts | 2-3 min |
+| `PodCrashLooping` in expense | #expense-alerts | 1-2 min (expected, confirm live) |
+| `PodCrashLooping` in sandbox-a and sandbox-b, `NamespaceWithoutOwner` ×2 | #platform-alerts | 1-2 min (expected, confirm live) |
 | `ClusterWideImpact` (critical), title `[INCIDENT] [FIRING] ClusterWideImpact` | #platform-alerts + e-mail to `alert_email_platform` | +1-2 min after the 3rd namespace |
 
 Each owner still gets its own alert: the expense team is not told about the sandboxes, and the

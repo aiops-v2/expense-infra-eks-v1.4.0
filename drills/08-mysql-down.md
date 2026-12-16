@@ -10,9 +10,9 @@ kubectl -n expense scale statefulset/mysql --replicas=0
 | --- | --- | --- |
 | `StatefulSetScaledToZero` (warning) | #expense-alerts | 1-2 min |
 | `MySQLDown` (critical): no `mysql_up` series any more | #expense-alerts + e-mail | 1-2 min |
-| `ProbeFailed` (critical) for `mysql_tcp`, `backend_svc`, `app_ready` | #expense-alerts + e-mail | 2-3 min |
-| `PodNotReady` for both backend pods (readiness checks the DB) | #expense-alerts | 3-4 min |
-| `DeploymentReplicasMismatch` for backend (0 of 2 available) | #expense-alerts | 3-4 min |
+| `ProbeFailed` (critical) for `mysql_tcp`, `backend_svc`, `app_ready` | #expense-alerts + e-mail | 1-2 min (expected, confirm live) |
+| `PodNotReady` for both backend pods (readiness checks the DB) | #expense-alerts | 1-2 min (expected, confirm live) |
+| `DeploymentReplicasMismatch` for backend (0 of 2 available) | #expense-alerts | 1-2 min (expected, confirm live) |
 
 The backend pods are **not** restarted: their liveness probe does not call the database.
 

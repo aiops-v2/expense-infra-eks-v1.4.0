@@ -198,8 +198,10 @@ alertmanager:
     route:
       receiver: platform
       group_by: [alertname, namespace, cluster]
-      group_wait: 30s
-      group_interval: 2m # lab: quick follow-ups during drills
+      # Class values: a break shows in Slack within 2-3 minutes (README "Class timing vs production
+      # timing"). Production: group_wait 30s, group_interval 5m.
+      group_wait: 10s
+      group_interval: 1m
       repeat_interval: 4h
       routes:
         # Watchdog always fires (dead-man's switch); InfoInhibitor only feeds inhibition.

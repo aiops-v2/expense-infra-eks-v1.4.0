@@ -239,4 +239,4 @@ reads them; don't build new panels on them.
 The workstation's Alertmanager release archive (v0.35.1, the same as kps) contains `amtool` **and** `alertmanager`;
 the userdata keeps both in `/opt/alertmanager`. `check.sh` starts `alertmanager` on 127.0.0.1:19093 with the merged
 config for a few seconds, posts alerts through the v2 API and reads `status.inhibitedBy` (nothing is delivered:
-`group_wait` is longer than the test). Checked locally with Alertmanager 0.35.1: 8 of 8 cases pass.
+`group_wait`, 10s, is longer than the ~3 s test). Checked locally with Alertmanager 0.35.1: 8 of 8 cases pass.

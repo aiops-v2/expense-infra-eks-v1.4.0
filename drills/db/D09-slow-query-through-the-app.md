@@ -16,7 +16,7 @@ drills/db/drill-curl.sh "/api/debug/slow-query?seconds=2" 150   # ~5 minutes, on
 | backend p99 up, exemplar dots ~2 s | Expense / Request journey -> Exemplars | |
 | trace: backend -> mysql2 `SELECT SLEEP(?)` 2 s | exemplar -> View trace | |
 | backend line `db_ms` ~2000, same `trace_id` | `{namespace="expense", container="backend"} \| json \| db_ms > 1500` | |
-| alert | `BackendDBTimeHigh` (MySQL's own time > 50 ms per statement, for 5 min) | #expense-alerts, ~6 min |
+| alert | `BackendDBTimeHigh` (MySQL's own time > 50 ms per statement over 2 min, for 1 min) | #expense-alerts, ~2-3 min (expected, confirm live) |
 | slow log | Expense / MySQL -> Slow query log | **nothing** from this drill (see Explain) |
 
 ## Explain

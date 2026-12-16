@@ -28,10 +28,10 @@ tests:
       - series: 'mysql_perf_schema_events_statements_total{job="mysql", namespace="expense", pod="mysql-0", schema="expense", digest="abc", digest_text="SELECT ..."}'
         values: '0+600x20'
     promql_expr_test:
-      - expr: round(expense:db_query_client_seconds:avg5m * 1000)
+      - expr: round(expense:db_query_client_seconds:avg2m * 1000)
         eval_time: 15m
         exp_samples: [{ labels: '{}', value: 4 }]
-      - expr: round(expense:db_statement_server_seconds:avg5m * 1000)
+      - expr: round(expense:db_statement_server_seconds:avg2m * 1000)
         eval_time: 15m
         exp_samples: [{ labels: '{}', value: 3 }]
     alert_rule_test:
@@ -50,9 +50,13 @@ tests:
       - series: 'mysql_perf_schema_events_statements_total{job="mysql", namespace="expense", pod="mysql-0", schema="expense", digest="abc", digest_text="SELECT ..."}'
         values: '0+600x20'
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 6m
         alertname: DBNetworkGapHigh
-        exp_alerts: [] # gap above 20 ms since minute ~8: pending
+        exp_alerts: [] # minute 6: the 2m average is still below 20 ms
+      - eval_time: 7m
+        alertname: DBNetworkGapHigh
+        exp_alerts: [] # gap above 20 ms from minute 7 (2m window): pending (for: 1m, class value); firing from 8m,
+                       # 3 minutes after the delay started (a 5m window and for: 5m took ~9)
       - eval_time: 16m
         alertname: DBNetworkGapHigh
         exp_alerts:

@@ -72,9 +72,9 @@ tests:
       - series: 'kube_daemonset_status_number_ready{job="kube-state-metrics", namespace="monitoring", daemonset="alloy"}'
         values: '2x15'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 0m
         alertname: AlloyNotOnEveryNode
-        exp_alerts: []
+        exp_alerts: [] # not ready from minute 0: pending (for: 1m, class value)
       - eval_time: 10m
         alertname: AlloyNotOnEveryNode
         exp_alerts:
@@ -106,9 +106,9 @@ tests:
       - series: 'loki_write_dropped_entries_total{job="alloy", namespace="monitoring", node="ip-10-20-2-20", reason="ingester_error", host="loki.monitoring.svc:3100"}'
         values: '0x15'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 1m
         alertname: AlloyCannotSendLogs
-        exp_alerts: []
+        exp_alerts: [] # first rate at minute 1: pending (for: 1m, class value)
       - eval_time: 12m
         alertname: AlloyCannotSendLogs
         exp_alerts:
@@ -123,9 +123,9 @@ tests:
       - series: 'loki_s3_request_duration_seconds_count{job="loki", namespace="monitoring", operation="S3.PutObject", status_code="500"}'
         values: '0+6x15'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 1m
         alertname: LokiS3Errors
-        exp_alerts: []
+        exp_alerts: [] # first rate at minute 1: pending (for: 1m, class value)
       - eval_time: 12m
         alertname: LokiS3Errors
         exp_alerts:

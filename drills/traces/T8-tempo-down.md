@@ -15,8 +15,8 @@ kubectl -n monitoring scale statefulset/tempo --replicas=1
 
 | Signal | Where | Expected |
 | --- | --- | --- |
-| `TempoDown` | #platform-alerts | ~2-3 min |
-| `AlloyCannotSendSpans` (queue > 0, then dropped spans) | #platform-alerts, Platform / Tracing pipeline | ~5-6 min |
+| `TempoDown` | #platform-alerts | ~1-2 min (expected, confirm live) |
+| `AlloyCannotSendSpans` (queue > 0, then dropped spans) | #platform-alerts, Platform / Tracing pipeline | ~2-3 min (expected, confirm live) |
 | traces of the outage window after the restart | Tempo search | **missing**, except the last few minutes Alloy still held |
 
 ## Explain

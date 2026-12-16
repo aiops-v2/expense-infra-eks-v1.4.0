@@ -238,7 +238,7 @@ tests:
               node: node-a
             exp_annotations:
               summary: "expense/mem-1 container app uses 95% of its memory limit"
-              description: "Working set of app has been above 90 % of its memory limit for 5 minutes. An OOMKill is likely next: `kubectl -n expense top pod mem-1 --containers`"
+              description: "Working set of app has been above 90 % of its memory limit for a minute. An OOMKill is likely next: `kubectl -n expense top pod mem-1 --containers`"
 
   # ------------------------------------------------- a namespace WITHOUT the label team
   - interval: 1m
@@ -358,9 +358,9 @@ tests:
       - series: 'kubelet_volume_stats_used_bytes{job="kubelet", namespace="monitoring", persistentvolumeclaim="storage-loki-0", node="node-b"}'
         values: '5368709120x12'
     alert_rule_test:
-      - eval_time: 3m
+      - eval_time: 2m
         alertname: PVCAlmostFull
-        exp_alerts: [] # pending
+        exp_alerts: [] # 90 % from minute 2: pending (for: 1m, class value), firing from 3m
       - eval_time: 6m
         alertname: PVCAlmostFull
         exp_alerts:

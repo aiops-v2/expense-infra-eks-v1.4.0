@@ -21,7 +21,7 @@ drills/db/app-as-drill-user.sh list 300
 | hit ratio down, disk reads /s up | Expense / MySQL -> Memory / disk | |
 | server time up, slow-log entries | Expense / MySQL | |
 | longer mysql2 spans | Tempo | |
-| alerts | `MySQLBufferPoolHitLow` | #expense-alerts, ~6 min |
+| alerts | `MySQLBufferPoolHitLow` | #expense-alerts, ~2-3 min (expected, confirm live) |
 
 ## Explain
 

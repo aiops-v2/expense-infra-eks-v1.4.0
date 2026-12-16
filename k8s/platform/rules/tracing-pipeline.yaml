@@ -31,7 +31,8 @@ spec:
         # (StatefulSet scaled to 0: drill T8).
         - alert: TempoDown
           expr: absent(up{job="tempo", namespace="monitoring"} == 1)
-          for: 2m
+          # class value; production: for: 2m
+          for: 1m
           labels: { severity: critical, team: platform, namespace: monitoring }
           annotations:
             summary: "Tempo is down: new traces are being lost"
@@ -47,7 +48,8 @@ spec:
             sum by (node) (rate(otelcol_exporter_send_failed_spans_total{job="alloy", namespace="monitoring", component_id="otelcol.exporter.otlp.tempo"}[5m])) > 0
             or
             max by (node) (otelcol_exporter_queue_size{job="alloy", namespace="monitoring", component_id="otelcol.exporter.otlp.tempo", data_type="traces"}) > 0
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: platform, namespace: monitoring }
           annotations:
             summary: "Alloy on {{ $labels.node }} cannot send spans to Tempo"
@@ -58,7 +60,8 @@ spec:
         # trace_too_large, live_traces_exceeded ...). The counter only appears after the first discard.
         - alert: TempoDiscardingSpans
           expr: sum by (reason) (rate(tempo_discarded_spans_total{job="tempo", namespace="monitoring"}[5m])) > 0
-          for: 5m
+          # class value; production: for: 5m
+          for: 1m
           labels: { severity: warning, team: platform, namespace: monitoring }
           annotations:
             summary: "Tempo discards spans: {{ $labels.reason }}"
